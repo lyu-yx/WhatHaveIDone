@@ -1,0 +1,505 @@
+<Window x:Class="WhatHaveIDone.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="WhatHaveIDone"
+        Width="468"
+        Height="784"
+        MinWidth="386"
+        MinHeight="480"
+        MaxWidth="880"
+        MaxHeight="1320"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="True"
+        Icon="pack://application:,,,/Assets/WhatHaveIDone.ico"
+        FontFamily="{StaticResource BodyFont}"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome x:Name="MainWindowChrome"
+                            CaptionHeight="0"
+                            CornerRadius="14"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="RootShell"
+            Background="{DynamicResource ShellBgBrush}"
+            BorderBrush="{DynamicResource ShellBorderBrush}"
+            BorderThickness="1.1"
+            CornerRadius="14"
+            ClipToBounds="True">
+        <Grid>
+            <!-- Ambient Aurora Lighting Mesh -->
+            <Canvas IsHitTestVisible="False" ClipToBounds="True">
+                <Ellipse Width="290"
+                         Height="160"
+                         Canvas.Left="-40"
+                         Canvas.Top="-65"
+                         Fill="{DynamicResource AuroraPrimaryBrush}">
+                    <Ellipse.Effect>
+                        <BlurEffect Radius="48" />
+                    </Ellipse.Effect>
+                </Ellipse>
+                <Ellipse Width="250"
+                         Height="140"
+                         Canvas.Right="-35"
+                         Canvas.Top="-55"
+                         Fill="{DynamicResource AuroraSecondaryBrush}">
+                    <Ellipse.Effect>
+                        <BlurEffect Radius="44" />
+                    </Ellipse.Effect>
+                </Ellipse>
+            </Canvas>
+
+            <!-- Top Specular Rim Sheen -->
+            <Border Height="72"
+                    VerticalAlignment="Top"
+                    CornerRadius="13,13,0,0"
+                    IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#24FFFFFF" Offset="0.0" />
+                        <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Optional 4px Hairline Edge Strip -->
+            <Border x:Name="CollapsedHairlineStrip"
+                    Width="4"
+                    HorizontalAlignment="Left"
+                    Visibility="Collapsed"
+                    Background="Transparent"
+                    Cursor="Hand"
+                    MouseLeftButtonDown="CollapsedHandle_MouseLeftButtonDown"
+                    MouseMove="CollapsedHandle_MouseMove"
+                    MouseLeftButtonUp="CollapsedHandle_MouseLeftButtonUp">
+                <Border x:Name="HairlineGlowBar"
+                        Width="3"
+                        Margin="0,36,0,36"
+                        CornerRadius="1.5"
+                        Background="{DynamicResource AccentBrush}"
+                        Opacity="0.72" />
+            </Border>
+
+            <!-- Main Expanded Layout -->
+            <Grid x:Name="ExpandedMainGrid" Margin="15,12,15,11">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Row 0: Header Bar -->
+                <Grid Grid.Row="0"
+                      Margin="0,0,0,10"
+                      Background="Transparent"
+                      MouseLeftButtonDown="Header_MouseLeftButtonDown"
+                      MouseMove="Header_MouseMove"
+                      MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <Border Width="28"
+                                Height="28"
+                                CornerRadius="8"
+                                Background="{DynamicResource SurfaceSubtleBrush}"
+                                BorderBrush="{DynamicResource DividerBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,9,0"
+                                VerticalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/WhatHaveIDone.ico"
+                                   Width="18"
+                                   Height="18"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="WhatHaveIDone"
+                                           FontFamily="{StaticResource DisplayFont}"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Border Background="{DynamicResource AccentSoftBrush}"
+                                        BorderBrush="{DynamicResource GoalBoxBorderBrush}"
+                                        BorderThickness="0.8"
+                                        CornerRadius="5.5"
+                                        Padding="5.5,1.5"
+                                        Margin="7,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="ThemeModeBadge"
+                                               Text="自适配"
+                                               FontSize="9.8"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                                <Border x:Name="DockStateBadge"
+                                        Visibility="Collapsed"
+                                        Background="{DynamicResource SurfaceSubtleBrush}"
+                                        CornerRadius="5.5"
+                                        Padding="5.5,1.5"
+                                        Margin="5,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="DockStateBadgeText"
+                                               Text="右贴边"
+                                               FontSize="9.8"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="HeaderSubtitle"
+                                       Text="正在连接本机 Agent…"
+                                       FontSize="11"
+                                       Margin="0,1,0,0"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="248" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Top-Right Vector Control Bar -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <Button x:Name="DockToggleButton"
+                                ToolTip="切换贴边侧边栏与自由悬浮"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="DockToggleButton_Click">
+                            <Path x:Name="DockToggleIcon"
+                                  Data="{StaticResource IconDockSidebarGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Width="14"
+                                  Height="14"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="AutoHideLockButton"
+                                Visibility="Collapsed"
+                                ToolTip="锁定常驻展开或移开自动隐藏"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="AutoHideLockButton_Click">
+                            <Path Data="{StaticResource IconLockGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Width="13"
+                                  Height="13"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="ThemeCycleButton"
+                                ToolTip="切换配色方案"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="ThemeCycleButton_Click">
+                            <Path Data="{StaticResource IconThemeGeometry}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Width="13.5"
+                                  Height="13.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="PinButton"
+                                ToolTip="窗口置顶"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="PinButton_Click">
+                            <Path Data="{StaticResource IconPinGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.3"
+                                  StrokeLineJoin="Round"
+                                  Width="13.5"
+                                  Height="13.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="SettingsButton"
+                                ToolTip="外观与记忆设置"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="SettingsButton_Click">
+                            <Path Data="{StaticResource IconSettingsGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.45"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="13.5"
+                                  Height="13.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button ToolTip="收起到系统托盘"
+                                Style="{StaticResource HeaderIconButtonStyle}"
+                                Margin="1,0"
+                                Click="MinimizeButton_Click">
+                            <Path Data="{StaticResource IconMinimizeGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="12"
+                                  Height="12"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button ToolTip="收起到系统托盘"
+                                Style="{StaticResource CloseIconButtonStyle}"
+                                Margin="1,0,0,0"
+                                Click="CloseButton_Click">
+                            <Path Data="{StaticResource IconCloseGeometry}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="11.5"
+                                  Height="11.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Row 1: Magnetic Edge-Snap Banner -->
+                <Border x:Name="SnapPreviewBanner"
+                        Grid.Row="1"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource FocusCardBgBrush}"
+                        BorderBrush="{DynamicResource FocusCardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        Padding="10,5.5"
+                        Margin="0,0,0,9">
+                    <TextBlock x:Name="SnapPreviewText"
+                               Text="⇥ 松手吸附至右侧边栏"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}"
+                               TextAlignment="Center" />
+                </Border>
+
+                <!-- Row 2: Connected Agents Capsule Strip -->
+                <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,9">
+                    <Button x:Name="ClaudeChip" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Padding="8,5" Click="AgentChip_Click" Tag="Claude Code">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid Width="10" Height="10" Margin="0,0,5.5,0" VerticalAlignment="Center">
+                                <Ellipse x:Name="ClaudeHalo" Fill="{DynamicResource StatusOffBrush}" Opacity="0.25" />
+                                <Ellipse x:Name="ClaudeDot" Width="6" Height="6" Fill="{DynamicResource StatusOffBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock x:Name="ClaudeChipText" Text="Claude" FontSize="11.3" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CodexChip" Style="{StaticResource SubtlePillButtonStyle}" Margin="2,0,2,0" Padding="8,5" Click="AgentChip_Click" Tag="Codex">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid Width="10" Height="10" Margin="0,0,5.5,0" VerticalAlignment="Center">
+                                <Ellipse x:Name="CodexHalo" Fill="{DynamicResource StatusOffBrush}" Opacity="0.25" />
+                                <Ellipse x:Name="CodexDot" Width="6" Height="6" Fill="{DynamicResource StatusOffBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock x:Name="CodexChipText" Text="Codex" FontSize="11.3" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AntigravityChip" Style="{StaticResource SubtlePillButtonStyle}" Margin="4,0,0,0" Padding="8,5" Click="AgentChip_Click" Tag="Antigravity">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid Width="10" Height="10" Margin="0,0,5.5,0" VerticalAlignment="Center">
+                                <Ellipse x:Name="AntigravityHalo" Fill="{DynamicResource StatusOffBrush}" Opacity="0.25" />
+                                <Ellipse x:Name="AntigravityDot" Width="6" Height="6" Fill="{DynamicResource StatusOffBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock x:Name="AntigravityChipText" Text="Antigravity" FontSize="11.3" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                </UniformGrid>
+
+                <!-- Row 3: Clean Settings Drawer (Zero Parenthetical Clutter) -->
+                <Border x:Name="SettingsDrawer"
+                        Grid.Row="3"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource CardBgBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="13,11"
+                        Margin="0,0,0,9">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <TextBlock Text="毛玻璃通透度" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Slider x:Name="OpacitySlider" Width="135" Minimum="0.10" Maximum="1.00" Value="0.78" SmallChange="0.02" LargeChange="0.10" VerticalAlignment="Center" ValueChanged="OpacitySlider_ValueChanged" />
+                                <TextBlock x:Name="OpacityValueText" Text="78%" Width="36" TextAlignment="Right" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <TextBlock Text="配色方案" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="ThemeAutoBtn" Content="自动" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Click="SetThemeMode_Click" Tag="Auto" />
+                                <Button x:Name="ThemeDarkBtn" Content="深色" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Click="SetThemeMode_Click" Tag="Dark" />
+                                <Button x:Name="ThemeLightBtn" Content="浅色" Style="{StaticResource SubtlePillButtonStyle}" Click="SetThemeMode_Click" Tag="Light" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <TextBlock Text="停靠位置" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="DockNoneBtn" Content="自由悬浮" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Click="SetDockMode_Click" Tag="None" />
+                                <Button x:Name="DockLeftBtn" Content="左贴边" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Click="SetDockMode_Click" Tag="Left" />
+                                <Button x:Name="DockRightBtn" Content="右贴边" Style="{StaticResource SubtlePillButtonStyle}" Click="SetDockMode_Click" Tag="Right" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <TextBlock Text="折叠形态" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="StyleHiddenBtn" Content="完全隐藏" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Click="SetCollapsedStyle_Click" Tag="Hidden" />
+                                <Button x:Name="StyleHairlineBtn" Content="极细光丝" Style="{StaticResource SubtlePillButtonStyle}" Click="SetCollapsedStyle_Click" Tag="Hairline" />
+                            </StackPanel>
+                        </Grid>
+
+                        <CheckBox x:Name="AutoHideDockCheck"
+                                  Content="贴边时鼠标移开自动隐藏"
+                                  Foreground="{DynamicResource TextPrimaryBrush}"
+                                  FontSize="11.8"
+                                  Margin="0,0,0,6"
+                                  IsChecked="True"
+                                  Checked="AutoHideDockCheck_Changed"
+                                  Unchecked="AutoHideDockCheck_Changed" />
+
+                        <CheckBox x:Name="AutoEvolveCheck"
+                                  Content="随会话进行自动同步与合并记忆"
+                                  Foreground="{DynamicResource TextPrimaryBrush}"
+                                  FontSize="11.8"
+                                  Margin="0,0,0,6"
+                                  IsChecked="True"
+                                  Checked="AutoEvolveCheck_Changed"
+                                  Unchecked="AutoEvolveCheck_Changed" />
+
+                        <CheckBox x:Name="ConfirmPreviewCheck"
+                                  Content="手动同步前显示发送摘要预览"
+                                  Foreground="{DynamicResource TextSecondaryBrush}"
+                                  FontSize="11.5"
+                                  Margin="0,0,0,6"
+                                  IsChecked="False"
+                                  Checked="ConfirmPreviewCheck_Changed"
+                                  Unchecked="ConfirmPreviewCheck_Changed" />
+
+                        <CheckBox x:Name="RunAtStartupCheck"
+                                  Content="开机自动启动 · 快捷键 Ctrl+Alt+D 随时跨屏唤出"
+                                  Foreground="{DynamicResource TextSecondaryBrush}"
+                                  FontSize="11.5"
+                                  Margin="0,0,0,8"
+                                  IsChecked="False"
+                                  Checked="RunAtStartupCheck_Changed"
+                                  Unchecked="RunAtStartupCheck_Changed" />
+
+                        <TextBlock x:Name="ApiStatusText"
+                                   Text="Gemini API 检测中…"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+
+                        <WrapPanel>
+                            <Button Content="重新扫描会话" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,6,4" Click="RescanButton_Click" />
+                            <Button Content="打开数据目录" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,6,4" Click="OpenDataDir_Click" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Row 4: Navigation Tabs (Including Mind-Map) + Single Unified Sync Action -->
+                <Grid Grid.Row="4" Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource SurfaceSubtleBrush}"
+                            BorderBrush="{DynamicResource DividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10.5"
+                            Padding="2.5"
+                            Margin="0,0,8,0"
+                            HorizontalAlignment="Left">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="TabFocus" Content="主线话题" Padding="9.5,5" GroupName="MainTabs" IsChecked="True" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
+                            <RadioButton x:Name="TabMindMap" Content="思路导图" Padding="9.5,5" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
+                            <RadioButton x:Name="TabTimeline" Content="时间复盘" Padding="9.5,5" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
+                            <RadioButton x:Name="TabSessions" Content="原始会话" Padding="9.5,5" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button x:Name="SyncButton"
+                            Grid.Column="1"
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Padding="11,5.5"
+                            VerticalAlignment="Center"
+                            ToolTip="立即同步最新进展并自动合并精简话题"
+                            Click="SyncButton_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconSparkleGeometry}"
+                                  Fill="White"
+                                  Width="10.5"
+                                  Height="10.5"
+                                  Stretch="Uniform"
+                                  Margin="0,0,4.5,0"
+                                  VerticalAlignment="Center" />
+                            <TextBlock x:Name="SyncButtonLabel" Text="同步" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Row 5: Main Content Area -->
+                <ScrollViewer x:Name="MainScroll"
+                              Grid.Row="5"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              PanningMode="VerticalOnly">
+                    <StackPanel x:Name="ContentHost" Margin="0,0,4,6" />
+                </ScrollViewer>
+
+                <!-- Row 6: Footer Bar -->
+                <Border Grid.Row="6" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,8,2,0" Margin="0,4,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="FooterStatusText"
+                                   Grid.Column="0"
+                                   Text="准备就绪"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="1"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                CornerRadius="6"
+                                Padding="7,2"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="FooterQuotaText"
+                                       Text="自动同步中"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>WhatHaveIDone</AssemblyName>
+    <RootNamespace>WhatHaveIDone</RootNamespace>
+    <ApplicationIcon>Assets\WhatHaveIDone.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>3.1.0</Version>
+    <Product>WhatHaveIDone</Product>
+    <Description>Translucent Windows 11 Acrylic floating working-memory dock for Claude Code, Codex, and Antigravity</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\WhatHaveIDone.ico" />
+  </ItemGroup>
+</Project>

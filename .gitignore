@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+release*/
+.buildhome/
+.nuget/
+*.zip
+*.user
+*.suo
+.env
