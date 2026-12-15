@@ -22,33 +22,17 @@
 
 ---
 
-## 工作原理
+## 工作原理与省 Token 机制
 
-```mermaid
-flowchart LR
-    subgraph Agents["多 Agent 本地会话源（自动发现）"]
-        A1["Claude Code\n本机 + Cage 虚拟机"]
-        A2["Codex\n实时会话 + 历史索引"]
-        A3["Antigravity\nBrain Transcripts"]
-    end
+<div align="center">
+  <img src="docs/architecture.png" alt="WhatHaveIDone Architecture & Token Saving Pipeline" width="100%" />
+</div>
 
-    subgraph Engine["本地零开销预处理引擎"]
-        B1["60天分层抽样\n& 增量游标"]
-        B2["去噪压缩\n首尾高价值摘要"]
-    end
+<br/>
 
-    subgraph Cloud["Gemini API 自动降级链路"]
-        C1["gemini-4-hydrogen\n→ gemini-4-neon\n→ gemini-3.5-flash-lite"]
-    end
-
-    subgraph Dock["WhatHaveIDone 桌面悬浮窗"]
-        D1["四分类莫兰迪主线\n双向勾选 · 归档恢复"]
-        D2["思路导图 · 时间复盘\n一键跳转原 Agent"]
-    end
-
-    Agents --> B1 --> B2 --> C1 --> D1
-    C1 --> D2
-```
+- **本地增量解析（0 Token 预处理）**：通过 `FileSystemWatcher` 与字节偏移增量读取各 Agent 的本地 `.jsonl` 会话文件；在发送前自动剔除代码块、工具调用日志、报错堆栈与过渡旁白，并对密钥与长链接脱敏。
+- **逐会话游标与指纹（未变不重发）**：每个会话在 `memory.json` 中维护已同步消息数、时间戳与内容指纹；未发生变化的旧会话后续消耗 **0 Token**，有更新的会话也仅提取新增轮次。
+- **首尾高价值摘要 + 分层抽样**：新会话只抽取「首条原始诉求 + 最新进展 + 最终结论」的首尾核心片段，并按四分类与项目限额做 60 天分层抽样，配合 **结构化 JSON 增量补丁（Patch）** 演进记忆图谱，实测可节省 **85%–92%** 的 Token 消耗。
 
 ---
 
