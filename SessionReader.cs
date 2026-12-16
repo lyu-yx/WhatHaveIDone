@@ -15,6 +15,15 @@ internal static class SessionReader
     {
         public long Length { get; set; }
         public long WriteTicks { get; set; }
+        public List<Evidence> Batch = new();
+        public long StartByte;
+        public SessionMessage Capture(string path,string role,string text,DateTimeOffset when,string line)
+        {
+            var digest=EvidenceIndex.Hash(line);
+            var id=EvidenceIndex.Hash(path+"|"+StartByte+"|"+digest);
+            Batch.Add(new(id,StartByte,Encoding.UTF8.GetByteCount(line),digest,role,when,DisclosureFilter.Clean(text)));
+            return new(role,text,when,id);
+        }
         public long ByteOffset { get; set; }
         public string CustomTitle { get; set; } = "";
         public string Cwd { get; set; } = "";
@@ -23,7 +32,14 @@ internal static class SessionReader
         public int TotalMessageCount { get; set; }
         public int UserMessageCount { get; set; }
         public DateTimeOffset Start { get; set; } = DateTimeOffset.MinValue;
-        public SessionRecord Session { get; set; } = null!;
+        public SessionRecord? Session { get; set; }
+        public CachedFile Copy()
+        {
+            var copy = (CachedFile)MemberwiseClone();
+            copy.Batch = new();
+            copy.AllRecentMessages = new(AllRecentMessages);
+            return copy;
+        }
     }
 
     private sealed record CodexIndexEntry(string Id, string ThreadName, DateTimeOffset UpdatedAt);
@@ -62,6 +78,15 @@ internal static class SessionReader
             dirs.Add(codex.PrimaryRoot);
         dirs.AddRange(DiscoverAntigravityRoots());
         return dirs.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    [ThreadStatic] private static bool _history;
+    [ThreadStatic] private static System.Threading.CancellationToken _stop;
+    public static void Backfill(string[] enabled,System.Threading.CancellationToken token)
+    {
+        _history=true;
+        _stop=token;
+        try { Scan(enabled); } finally { _history=false; _stop=default; }
     }
 
     public static ScanResult Scan(IReadOnlyCollection<string>? enabledSources = null)
@@ -149,7 +174,7 @@ internal static class SessionReader
             foreach (var f in enabledSet) LastActiveFilters.Add(f);
 
             var allSessions = Cache.Values
-                .Select(c => c.Session)
+                .Select(c => c.Session).OfType<SessionRecord>()
                 .Where(s => enabledSet.Contains(s.Source) || (s.Source == "Claude · Cage" && enabledSet.Contains("Claude Code")))
                 .Concat(indexOnlyCodexSessions)
                 .OrderByDescending(s => s.LastActivity)
@@ -278,36 +303,87 @@ internal static class SessionReader
                 .EnumerateFiles("*.jsonl", SearchOption.AllDirectories)
                 .Where(f => f.Length > 0 && !f.FullName.Contains("\\subagents\\", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Take(200)
+                .Take(_history ? int.MaxValue : 200)
                 .ToArray();
         }
         catch { return; }
 
         foreach (var file in files)
         {
+            _stop.ThrowIfCancellationRequested();
             seenPaths.Add(file.FullName);
+            if(_history && !Cache.ContainsKey(file.FullName) && EvidenceIndex.TryRestore(file)) continue;
             var writeTicks = file.LastWriteTimeUtc.Ticks;
             if (Cache.TryGetValue(file.FullName, out var prior) && prior.Length == file.Length && prior.WriteTicks == writeTicks)
+            {
+                if(_history) EvidenceIndex.Persist(file);
                 continue;
+            }
 
             try
             {
                 var deltaMessages = ParseClaudeFileIncremental(file, prior, isCageMirror, out var updated);
-                if (updated is null) { Cache.Remove(file.FullName); continue; }
+                if (updated is null) continue;
+                EvidenceIndex.Update(file.FullName,updated.Session,updated.Batch, prior?.Session!=null && file.Length>prior.Length && prior.ByteOffset>0);
+                if(updated.Session!=null) updated.Batch=new();
                 Cache[file.FullName] = updated;
-                EmitDelta(hasBaseline, prior is null, updated.Session, deltaMessages, changes);
+                if(_history) EvidenceIndex.Persist(file);
+                if (updated.Session is null) continue;
+                EmitDelta(hasBaseline, prior?.Session is null, updated.Session, deltaMessages, changes);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
     }
 
+    // Commit offsets in bytes. Never consume a partial UTF-8 character or an unfinished record.
+    private static IEnumerable<string> ReadRecords(Stream stream, long length, CachedFile state)
+    {
+        const int maxBytes = 6_000_000;
+        var buffer = new byte[65536];
+        using var pending = new MemoryStream();
+        long pos = state.ByteOffset;
+        bool oversized = false;
+        while (pos < length)
+        {
+            int count = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, length - pos));
+            if (count == 0) throw new EndOfStreamException();
+            int start = 0;
+            while (start < count)
+            {
+                int end = Array.IndexOf(buffer, (byte)'\n', start, count - start);
+                int size = (end < 0 ? count : end) - start;
+                oversized |= pending.Length + size > maxBytes;
+                if (!oversized) pending.Write(buffer, start, size);
+                if (end < 0) break;
+                state.StartByte = state.ByteOffset;
+                if (pending.Length>=3 && pending.GetBuffer()[0]==239 && pending.GetBuffer()[1]==187 && pending.GetBuffer()[2]==191) state.StartByte+=3;
+                state.ByteOffset = pos + end + 1;
+                if (!oversized)
+                    yield return Encoding.UTF8.GetString(pending.GetBuffer(), 0, (int)pending.Length).TrimStart('\uFEFF');
+                pending.SetLength(0);
+                oversized = false;
+                start = end + 1;
+            }
+            pos += count;
+        }
+        // Some exporters omit the final newline. Only commit a complete JSON object.
+        if (pending.Length > 0 && !oversized)
+        {
+            var tail = Encoding.UTF8.GetString(pending.GetBuffer(), 0, (int)pending.Length).TrimStart('\uFEFF');
+            bool complete;
+            try { using var doc = JsonDocument.Parse(tail); complete = doc.RootElement.ValueKind == JsonValueKind.Object; }
+            catch (JsonException) { complete = false; }
+            if (complete) { state.StartByte=pos-Encoding.UTF8.GetByteCount(tail); state.ByteOffset = pos; yield return tail; }
+        }
+    }
+
     private static List<SessionMessage> ParseClaudeFileIncremental(FileInfo file, CachedFile? prior, bool isCageMirror, out CachedFile? updated)
     {
         updated = null;
-        var incremental = prior is not null && file.Length > prior.ByteOffset && prior.ByteOffset > 0;
+        var incremental = prior is not null && file.Length > prior.Length && prior.ByteOffset > 0;
         var state = incremental
-            ? prior!
+            ? prior!.Copy()
             : new CachedFile { Start = DateTimeOffset.MaxValue };
 
         var added = new List<SessionMessage>();
@@ -317,9 +393,7 @@ internal static class SessionReader
         if (incremental)
             stream.Seek(state.ByteOffset, SeekOrigin.Begin);
 
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536);
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        foreach (var line in ReadRecords(stream, file.Length, state))
         {
             if (line.Length < 10) continue;
 
@@ -369,7 +443,7 @@ internal static class SessionReader
 
                 var when = FindTime(root) ?? fallbackTime;
                 if (state.Start == DateTimeOffset.MaxValue || when < state.Start) state.Start = when;
-                var msg = new SessionMessage(role, text, when);
+                var msg = state.Capture(file.FullName,role,text,when,line);
                 AppendBounded(state.AllRecentMessages, msg);
                 state.TotalMessageCount++;
                 if (role == "user") state.UserMessageCount++;
@@ -378,7 +452,8 @@ internal static class SessionReader
             catch (JsonException) { }
         }
 
-        state.ByteOffset = stream.Position;
+        if (incremental && prior!.Session is null) state.Batch.InsertRange(0, prior.Batch);
+        updated = state;
         state.Length = file.Length;
         state.WriteTicks = file.LastWriteTimeUtc.Ticks;
 
@@ -411,7 +486,6 @@ internal static class SessionReader
             RecentSnippet: snippet,
             Messages: state.AllRecentMessages.ToArray());
 
-        updated = state;
         return incremental ? added.TakeLast(12).ToList() : state.AllRecentMessages.TakeLast(8).ToList();
     }
 
@@ -487,28 +561,35 @@ internal static class SessionReader
                 .EnumerateFiles("*.jsonl", SearchOption.AllDirectories)
                 .Where(f => f.Length > 0)
                 .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Take(200)
+                .Take(_history ? int.MaxValue : 200)
                 .ToArray();
         }
         catch { return; }
 
         foreach (var file in files)
         {
+            _stop.ThrowIfCancellationRequested();
             seenPaths.Add(file.FullName);
+            if(_history && !Cache.ContainsKey(file.FullName) && EvidenceIndex.TryRestore(file)) continue;
             var writeTicks = file.LastWriteTimeUtc.Ticks;
             if (Cache.TryGetValue(file.FullName, out var prior) && prior.Length == file.Length && prior.WriteTicks == writeTicks)
             {
-                if (!string.IsNullOrWhiteSpace(prior.SessionUuid)) coveredCodexIds.Add(prior.SessionUuid);
+                if(_history) EvidenceIndex.Persist(file);
+                if (prior.Session != null && !string.IsNullOrWhiteSpace(prior.SessionUuid)) coveredCodexIds.Add(prior.SessionUuid);
                 continue;
             }
 
             try
             {
                 var deltaMessages = ParseCodexFileIncremental(file, prior, out var updated);
-                if (updated is null) { Cache.Remove(file.FullName); continue; }
+                if (updated is null) continue;
+                EvidenceIndex.Update(file.FullName,updated.Session,updated.Batch, prior?.Session!=null && file.Length>prior.Length && prior.ByteOffset>0);
+                if(updated.Session!=null) updated.Batch=new();
                 Cache[file.FullName] = updated;
+                if(_history) EvidenceIndex.Persist(file);
+                if (updated.Session is null) continue;
                 if (!string.IsNullOrWhiteSpace(updated.SessionUuid)) coveredCodexIds.Add(updated.SessionUuid);
-                EmitDelta(hasBaseline, prior is null, updated.Session, deltaMessages, changes);
+                EmitDelta(hasBaseline, prior?.Session is null, updated.Session, deltaMessages, changes);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -518,9 +599,9 @@ internal static class SessionReader
     private static List<SessionMessage> ParseCodexFileIncremental(FileInfo file, CachedFile? prior, out CachedFile? updated)
     {
         updated = null;
-        var incremental = prior is not null && file.Length > prior.ByteOffset && prior.ByteOffset > 0;
+        var incremental = prior is not null && file.Length > prior.Length && prior.ByteOffset > 0;
         var state = incremental
-            ? prior!
+            ? prior!.Copy()
             : new CachedFile { Start = DateTimeOffset.MaxValue };
 
         var added = new List<SessionMessage>();
@@ -530,9 +611,7 @@ internal static class SessionReader
         if (incremental)
             stream.Seek(state.ByteOffset, SeekOrigin.Begin);
 
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536);
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        foreach (var line in ReadRecords(stream, file.Length, state))
         {
             if (line.Length < 10) continue;
             var isMeta = line.Contains("\"session_meta\"", StringComparison.Ordinal);
@@ -563,13 +642,15 @@ internal static class SessionReader
                 var role = GetString(payload, "role")?.ToLowerInvariant();
                 if (role is not ("user" or "assistant")) continue;
 
+                if (role=="assistant" && GetString(payload,"phase")=="commentary") continue;
                 var text = ExtractCodexMessageText(payload);
+                if(role=="user")text=CoreMemory.UserText(text);
                 text = Clean(text);
                 if (text.Length < 3) continue;
 
                 var when = FindTime(root) ?? fallbackTime;
                 if (state.Start == DateTimeOffset.MaxValue || when < state.Start) state.Start = when;
-                var msg = new SessionMessage(role, text, when);
+                var msg = state.Capture(file.FullName,role,text,when,line);
                 AppendBounded(state.AllRecentMessages, msg);
                 state.TotalMessageCount++;
                 if (role == "user") state.UserMessageCount++;
@@ -578,7 +659,8 @@ internal static class SessionReader
             catch (JsonException) { }
         }
 
-        state.ByteOffset = stream.Position;
+        if (incremental && prior!.Session is null) state.Batch.InsertRange(0, prior.Batch);
+        updated = state;
         state.Length = file.Length;
         state.WriteTicks = file.LastWriteTimeUtc.Ticks;
 
@@ -611,7 +693,6 @@ internal static class SessionReader
             RecentSnippet: snippet,
             Messages: state.AllRecentMessages.ToArray());
 
-        updated = state;
         return incremental ? added.TakeLast(12).ToList() : state.AllRecentMessages.TakeLast(8).ToList();
     }
 
@@ -676,19 +757,28 @@ internal static class SessionReader
         }
         catch { return; }
 
-        foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(200))
+        foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(_history ? int.MaxValue : 200))
         {
+            _stop.ThrowIfCancellationRequested();
             seenPaths.Add(file.FullName);
+            if(_history && !Cache.ContainsKey(file.FullName) && EvidenceIndex.TryRestore(file)) continue;
             var writeTicks = file.LastWriteTimeUtc.Ticks;
             if (Cache.TryGetValue(file.FullName, out var prior) && prior.Length == file.Length && prior.WriteTicks == writeTicks)
+            {
+                if(_history) EvidenceIndex.Persist(file);
                 continue;
+            }
 
             try
             {
                 var deltaMessages = ParseAntigravityFileIncremental(file, prior, out var updated);
-                if (updated is null) { Cache.Remove(file.FullName); continue; }
+                if (updated is null) continue;
+                EvidenceIndex.Update(file.FullName,updated.Session,updated.Batch, prior?.Session!=null && file.Length>prior.Length && prior.ByteOffset>0);
+                if(updated.Session!=null) updated.Batch=new();
                 Cache[file.FullName] = updated;
-                EmitDelta(hasBaseline, prior is null, updated.Session, deltaMessages, changes);
+                if(_history) EvidenceIndex.Persist(file);
+                if (updated.Session is null) continue;
+                EmitDelta(hasBaseline, prior?.Session is null, updated.Session, deltaMessages, changes);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -698,9 +788,9 @@ internal static class SessionReader
     private static List<SessionMessage> ParseAntigravityFileIncremental(FileInfo file, CachedFile? prior, out CachedFile? updated)
     {
         updated = null;
-        var incremental = prior is not null && file.Length > prior.ByteOffset && prior.ByteOffset > 0;
+        var incremental = prior is not null && file.Length > prior.Length && prior.ByteOffset > 0;
         var state = incremental
-            ? prior!
+            ? prior!.Copy()
             : new CachedFile { Start = DateTimeOffset.MaxValue };
 
         var added = new List<SessionMessage>();
@@ -710,9 +800,7 @@ internal static class SessionReader
         if (incremental)
             stream.Seek(state.ByteOffset, SeekOrigin.Begin);
 
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536);
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        foreach (var line in ReadRecords(stream, file.Length, state))
         {
             if (line.Length < 10) continue;
             var isUser = line.Contains("\"USER_INPUT\"", StringComparison.Ordinal);
@@ -752,7 +840,7 @@ internal static class SessionReader
 
                 var when = FindTime(root) ?? fallbackTime;
                 if (state.Start == DateTimeOffset.MaxValue || when < state.Start) state.Start = when;
-                var msg = new SessionMessage(role, text, when);
+                var msg = state.Capture(file.FullName,role,text,when,line);
                 AppendBounded(state.AllRecentMessages, msg);
                 state.TotalMessageCount++;
                 if (role == "user") state.UserMessageCount++;
@@ -761,7 +849,8 @@ internal static class SessionReader
             catch (JsonException) { }
         }
 
-        state.ByteOffset = stream.Position;
+        if (incremental && prior!.Session is null) state.Batch.InsertRange(0, prior.Batch);
+        updated = state;
         state.Length = file.Length;
         state.WriteTicks = file.LastWriteTimeUtc.Ticks;
 
@@ -799,7 +888,6 @@ internal static class SessionReader
             RecentSnippet: snippet,
             Messages: state.AllRecentMessages.ToArray());
 
-        updated = state;
         return incremental ? added.TakeLast(12).ToList() : state.AllRecentMessages.TakeLast(8).ToList();
     }
 
@@ -980,7 +1068,7 @@ internal static class SessionReader
         return n.Equals("Desktop", StringComparison.OrdinalIgnoreCase)
                || n.Equals("Downloads", StringComparison.OrdinalIgnoreCase)
                || n.Equals("Documents", StringComparison.OrdinalIgnoreCase)
-               || n.Equals("ni-zha", StringComparison.OrdinalIgnoreCase)
+               || UserOptions.NoisyFolders.Contains(n, StringComparer.OrdinalIgnoreCase)
                || n.Equals("scratch", StringComparison.OrdinalIgnoreCase)
                || n.Equals("tmp", StringComparison.OrdinalIgnoreCase)
                || n.Equals("temp", StringComparison.OrdinalIgnoreCase)

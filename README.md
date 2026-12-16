@@ -1,3 +1,17 @@
+# 4.0.0-rc.6 试用须知
+
+候选版。使用 build.ps1 构建到专用暂存目录。以下历史截图仅供参考。
+
+- 首页「优先待办」由你维护。点击「＋ 添加」或从话题目标点「＋」。同一来源、同类同文自动去重。点「合并」可选择同类事项并改写成独立待办，旧建议和移出的事项可从「历史」恢复。自动同步不再往首页添加建议。
+- 记忆与 Dreaming 按本地自然月控制费用，默认每月 8 美元。后台最多使用 75%，导图和外部应用另计。按公开价格估算，不代表实际账单。
+- 主线页进入思路梳理，关联来源、查看证据、记录行动、预览整理和导出交接。默认不启用后台 Dreaming。
+- MemoryV5 单独保存数据。旧格式 3 和 4 只在首次启动导入。跨版本回滚不合并新数据。保留完整用户目录副本。
+- 执行 dotnet run --project tests/Regression.csproj -c Release 运行离线检查，加 -- --perf 测 10 万条合成消息的内存检索。
+- 原有主线摘要仍是独立工作流。受控整理和确认记忆适用于方向工作台。不能将证据检索覆盖率解读为模型已理解全部历史。
+- 命令行 --evolve --force 只生成 MemoryV5/review.json 草案，不改写工作状态。
+
+---
+
 <div align="center">
 
 <img src="docs/icon.png" alt="WhatHaveIDone Logo" width="88" height="88" />
@@ -8,7 +22,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
 [![Runtime](https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/Version-v3.1.0-0D9488?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-v4.0.0-rc.6-0D9488?style=flat-square)](#)
 [![Dependencies](https://img.shields.io/badge/NuGet%20Dependencies-0-15803D?style=flat-square)](#)
 
 把分散在 **Claude Code**（本机 + Cage 虚拟机）、**Codex**、**Antigravity** 中的多窗口会话，<br/>
@@ -43,7 +57,7 @@
 | **多 Agent 开箱自动发现** | 无需手动填路径，自动监听本机 **Claude Code**、**Claude · Cage**（支持在线 SSH 与关机离线 `qcow2/ext4` 直读）、**Codex**（实时会话 + 历史索引）与 **Antigravity**，并支持点击卡片 **一键跳转** 对应窗口或项目目录。 |
 | **60 天长期演进记忆** | 按分类、项目与 Agent 分层抽样近 60 天会话，自动合并同项目碎条目并保护未完成跨周事项；增量游标 + 首尾高价值摘要大幅压缩 Token 消耗。 |
 | **四分类低饱和莫兰迪视图** | 自动归类为 **日常工作 / 前沿探索 / 工程开发 / 个人生活**，支持顶部一键筛选及点击胶囊手动改类；提供 **归档** 与 **已归档找回 / 恢复** 完整闭环。 |
-| **双向联动勾选与动画** | 顶部「优先下一步」与下方话题卡片严格双向联动，勾选/退回待办自动同步更新并播放丝滑位移动画。 |
+| **双向联动勾选与动画** | 从话题选入的待办可联动勾选，直接添加及合并的待办独立保存。 |
 | **多屏贴边与自适应毛玻璃** | 原生 Win11 Acrylic 毛玻璃，支持 **10%–100%** 通透度、**自动 / 深色 / 浅色** 高对比配色、`PerMonitorV2` 多显示器无缝磁吸贴边、移开完全隐藏（无任务栏占位）与 `Ctrl+Alt+D` 全局跨屏唤出。 |
 | **内置思路导图页** | 支持将当前主线自动映射为可交互贝塞尔思维导图，或输入零散想法让 Gemini 一键拆解发散。 |
 
@@ -53,7 +67,7 @@
 
 ### 方式一：下载便携版直接运行（推荐）
 
-1. 下载最新 Release 中的 `WhatHaveIDone-Windows-v3.1.zip` 并解压。
+1. 完整解压 `WhatHaveIDone-Windows-v4.0.0-rc.6.zip`。运行需要 Windows x64 和 .NET 10 Desktop Runtime。
 2. 配置 `GEMINI_API_KEY`（任选其一即可）：
    - **用户环境变量**（推荐）：
      ```powershell
@@ -78,9 +92,30 @@ cd WhatHaveIDone
 .\build.ps1
 ```
 
-编译完成后，可执行文件位于 `publish\WhatHaveIDone.exe`。
+编译完成后，可执行文件位于 `release-stage-v4.0.0-rc.6\WhatHaveIDone.exe`。
 
 ---
+
+## 自动与手动同步
+
+本地扫描不调用 Gemini。后台仅在有待同步内容时请求模型，默认至少间隔 10 分钟。退出程序后可在 settings.json 修改 AutoSyncIntervalMinutes（1–1440 分钟）。DailyCallLimit 约束自动同步的每日成功次数。旧版当日未分类的成功次数沿用到自动计数，次日本地零点重置。导图保留原有总次数检查。
+
+手动同步会先扫描最新会话，不受自动开关、自动间隔或自动次数上限限制。没有增量时会重新分析已有会话。每次手动同步仍可能消耗 Gemini 配额或产生费用。后台正在调用时，请等待本次调用完成。
+
+## 升级和验证
+
+从托盘退出旧版后，再运行新目录中的程序。若密钥保存在旧程序同目录的 .env 中，需要把它复制到新目录。原有设置、记忆和思维导图沿用 %LOCALAPPDATA%\WhatHaveIDone。首次使用新版前可复制该目录留存快照。
+
+- 文件保存会保留一个 .bak 备份。主文件 JSON 损坏时优先从备份加载，下次写入会把损坏文件单独留存。若无法读取文件，请按界面提示检查权限并重新启动。
+- 命令行 --evolve 与桌面版共享单实例锁。退出码 0 表示成功或没有待处理内容，1 表示执行失败，2 表示已有实例运行。
+- 在程序退出后可编辑 settings.json。NoisyFolders 是忽略的项目文件夹名数组，CageProfileDirectory 指向包含 state/lima 的自定义配置目录，CategoryHint 为额外分类偏好。分类偏好会加入发送给模型的提示，请勿填写敏感信息。旧机器路径仅作兼容回退。
+- 话题卡片默认展示四条待办，可展开其余目标。合并话题时若双方均有手动分类，以保留话题的分类为准。导图视角和全局脉络的折叠状态在本次运行期间保留。
+
+在源码目录执行以下命令运行回归检查。测试使用临时数据和模拟子进程，无需提供 API 密钥或运行 Cage。
+
+~~~powershell
+dotnet run --project tests/Regression.csproj -c Release
+~~~
 
 ## 快捷键与使用技巧
 
@@ -114,7 +149,10 @@ WhatHaveIDone/
 ├── WhatHaveIDone.csproj       # .NET 10 WPF 项目配置（零外部依赖）
 ├── build.ps1                  # 一键 Release 编译脚本
 ├── App.xaml / App.xaml.cs     # 应用入口、单实例保护与全局样式
-├── MainWindow.xaml(.cs)       # 主悬浮窗、多屏贴边、卡片交互与归档视图
+├── MainWindow.xaml(.cs)       # 主窗体、主题和事件入口
+├── MainWindow.*.cs            # 贴边、同步、话题、卡片、会话、导图及持久化
+├── AtomicJson.cs              # 同目录替换、备份恢复与错误提示
+├── tests/Regression.csproj    # 无需联网的回归检查
 ├── PreviewDialog.xaml(.cs)    # 可选同步前 Token 摘要预览弹窗
 ├── SessionReader.cs           # Claude / Codex / Antigravity 会话扫描与去噪
 ├── CageVmSync.cs              # Claude Cage 虚拟机在线 SSH 与离线 qcow2/ext4 同步

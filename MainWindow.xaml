@@ -14,7 +14,7 @@
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="True"
-        Icon="pack://application:,,,/Assets/WhatHaveIDone.ico"
+        Icon="pack://application:,,,/WhatHaveIDone;component/Assets/WhatHaveIDone.ico"
         FontFamily="{StaticResource BodyFont}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
@@ -114,7 +114,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <DockPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0">
                         <Border Width="28"
                                 Height="28"
                                 CornerRadius="8"
@@ -123,7 +123,7 @@
                                 BorderThickness="1"
                                 Margin="0,0,9,0"
                                 VerticalAlignment="Center">
-                            <Image Source="pack://application:,,,/Assets/WhatHaveIDone.ico"
+                            <Image Source="pack://application:,,,/WhatHaveIDone;component/Assets/WhatHaveIDone.ico"
                                    Width="18"
                                    Height="18"
                                    HorizontalAlignment="Center"
@@ -137,7 +137,7 @@
                                            FontSize="15"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <Border Background="{DynamicResource AccentSoftBrush}"
+                                <Border x:Name="ThemeBadge" Background="{DynamicResource AccentSoftBrush}"
                                         BorderBrush="{DynamicResource GoalBoxBorderBrush}"
                                         BorderThickness="0.8"
                                         CornerRadius="5.5"
@@ -170,9 +170,9 @@
                                        Margin="0,1,0,0"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        TextTrimming="CharacterEllipsis"
-                                       MaxWidth="248" />
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         </StackPanel>
-                    </StackPanel>
+                    </DockPanel>
 
                     <!-- Top-Right Vector Control Bar -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -338,7 +338,7 @@
                         <Grid Margin="0,0,0,8">
                             <TextBlock Text="毛玻璃通透度" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Slider x:Name="OpacitySlider" Width="135" Minimum="0.10" Maximum="1.00" Value="0.78" SmallChange="0.02" LargeChange="0.10" VerticalAlignment="Center" ValueChanged="OpacitySlider_ValueChanged" />
+                                <Slider Style="{StaticResource GlassSlider}" x:Name="OpacitySlider" Width="135" Minimum="0.10" Maximum="1.00" Value="0.78" SmallChange="0.02" LargeChange="0.10" VerticalAlignment="Center" ValueChanged="OpacitySlider_ValueChanged" />
                                 <TextBlock x:Name="OpacityValueText" Text="78%" Width="36" TextAlignment="Right" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
@@ -369,7 +369,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <CheckBox x:Name="AutoHideDockCheck"
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="AutoHideDockCheck"
                                   Content="贴边时鼠标移开自动隐藏"
                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                   FontSize="11.8"
@@ -378,7 +378,7 @@
                                   Checked="AutoHideDockCheck_Changed"
                                   Unchecked="AutoHideDockCheck_Changed" />
 
-                        <CheckBox x:Name="AutoEvolveCheck"
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="AutoEvolveCheck"
                                   Content="随会话进行自动同步与合并记忆"
                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                   FontSize="11.8"
@@ -387,7 +387,7 @@
                                   Checked="AutoEvolveCheck_Changed"
                                   Unchecked="AutoEvolveCheck_Changed" />
 
-                        <CheckBox x:Name="ConfirmPreviewCheck"
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="ConfirmPreviewCheck"
                                   Content="手动同步前显示发送摘要预览"
                                   Foreground="{DynamicResource TextSecondaryBrush}"
                                   FontSize="11.5"
@@ -396,7 +396,7 @@
                                   Checked="ConfirmPreviewCheck_Changed"
                                   Unchecked="ConfirmPreviewCheck_Changed" />
 
-                        <CheckBox x:Name="RunAtStartupCheck"
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="RunAtStartupCheck"
                                   Content="开机自动启动 · 快捷键 Ctrl+Alt+D 随时跨屏唤出"
                                   Foreground="{DynamicResource TextSecondaryBrush}"
                                   FontSize="11.5"
@@ -447,10 +447,10 @@
                             Style="{StaticResource PrimaryPillButtonStyle}"
                             Padding="11,5.5"
                             VerticalAlignment="Center"
-                            ToolTip="立即同步最新进展并自动合并精简话题"
+                            ToolTip="立即手动同步，不受本地自动额度限制，仍消耗 Gemini 配额"
                             Click="SyncButton_Click">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Path Data="{StaticResource IconSparkleGeometry}"
+                            <Path x:Name="SyncGlyph" RenderTransformOrigin="0.5,0.5" Data="{StaticResource IconSparkleGeometry}"
                                   Fill="White"
                                   Width="10.5"
                                   Height="10.5"
@@ -472,7 +472,10 @@
                 </ScrollViewer>
 
                 <!-- Row 6: Footer Bar -->
-                <Border Grid.Row="6" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,8,2,0" Margin="0,4,0,0">
+                <StackPanel Grid.Row="6">
+                <TextBlock x:Name="StorageWarning" Visibility="Collapsed" FontSize="11" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource GoalBadgeBgBrush}" Padding="6,3"/>
+                <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,8,2,0" Margin="0,4,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -492,13 +495,14 @@
                                 Margin="8,0,0,0"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="FooterQuotaText"
-                                       Text="自动同步中"
+                                       Text="本地扫描"
                                        FontSize="10.5"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource AccentBrush}" />
                         </Border>
                     </Grid>
                 </Border>
+                </StackPanel>
             </Grid>
         </Grid>
     </Border>

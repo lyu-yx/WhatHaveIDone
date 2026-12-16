@@ -38,12 +38,7 @@
         </Border>
 
         <Grid Grid.Row="2" Margin="0,12,0,0">
-            <CheckBox x:Name="RememberConsentCheck"
-                      Content="开启后台自动同步与合并"
-                      VerticalAlignment="Center"
-                      Foreground="{DynamicResource TextSecondaryBrush}"
-                      FontSize="12"
-                      IsChecked="True" />
+            <TextBlock Text="仅本次同步" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="取消" Style="{StaticResource SubtlePillButtonStyle}" Padding="14,6" Margin="0,0,8,0" IsCancel="True" Click="Cancel_Click" />
                 <Button Content="确认同步" Style="{StaticResource PrimaryPillButtonStyle}" Padding="16,6" IsDefault="True" Click="Send_Click" />

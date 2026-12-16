@@ -10,11 +10,13 @@
     <RootNamespace>WhatHaveIDone</RootNamespace>
     <ApplicationIcon>Assets\WhatHaveIDone.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>3.1.0</Version>
+    <Version>4.0.0-rc.6</Version>
     <Product>WhatHaveIDone</Product>
     <Description>Translucent Windows 11 Acrylic floating working-memory dock for Claude Code, Codex, and Antigravity</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
+    <InternalsVisibleTo Include="Regression" />
     <Resource Include="Assets\WhatHaveIDone.ico" />
   </ItemGroup>
 </Project>

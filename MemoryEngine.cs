@@ -53,6 +53,19 @@ internal static class MemoryEngine
                 dirty = true;
         }
 
+        // Older builds could leave a stale cursor even when the survivor still has the session ID.
+        var owners = memory.Topics.SelectMany(t => t.SessionIds.Select(id => (id, t.TopicId)))
+            .ToLookup(x => x.id, x => x.TopicId, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, cursor) in memory.SyncedSessions)
+        {
+            if (memory.Topics.Any(t => string.Equals(t.TopicId, cursor.AssignedTopicId, StringComparison.OrdinalIgnoreCase))
+                || memory.DismissedTopicIds.Contains(cursor.AssignedTopicId, StringComparer.OrdinalIgnoreCase)) continue;
+            var matches = owners[id].Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            if (matches.Length != 1) continue;
+            cursor.AssignedTopicId = matches[0];
+            dirty = true;
+        }
+
         if (memory.SchemaVersion < 4)
         {
             var activeIds = new HashSet<string>(memory.Topics.Select(t => t.TopicId), StringComparer.OrdinalIgnoreCase);
@@ -63,7 +76,7 @@ internal static class MemoryEngine
                     memory.SyncedSessions.Remove(kv.Key);
                 }
             }
-            memory.SchemaVersion = 4;
+            memory.SchemaVersion = Math.Max(4,memory.SchemaVersion);
             dirty = true;
         }
 
@@ -101,6 +114,28 @@ internal static class MemoryEngine
         return dirty;
     }
 
+    internal static bool PrepareLoadedMemory(MemoryDocument memory)
+    {
+        memory.Topics ??= [];
+        var categories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, category) in memory.ManualCategoryOverrides ?? new()) categories[id] = category;
+        memory.ManualCategoryOverrides = categories;
+        memory.SyncedSessions ??= new(StringComparer.OrdinalIgnoreCase);
+        memory.PriorityLinks ??= [];
+        foreach (var topic in memory.Topics)
+        {
+            topic.NextGoals ??= [];
+            topic.DoneItems ??= [];
+            topic.SessionIds ??= [];
+            topic.Sources ??= [];
+        }
+        int before = memory.Topics.Count;
+        memory.Topics.RemoveAll(t => memory.DismissedTopicIds?.Contains(t.TopicId, StringComparer.OrdinalIgnoreCase) == true);
+        AutoConsolidateOverlappingTopics(memory);
+        memory.Topics = memory.Topics.OrderByDescending(t => t.LastActivity).ToList();
+        return EnsureMemoryMigrated(memory) || before != memory.Topics.Count;
+    }
+
     public static PendingWorkSummary AnalyzePendingWork(
         IReadOnlyList<SessionRecord> sessions,
         MemoryDocument memory,
@@ -121,7 +156,8 @@ internal static class MemoryEngine
         if (scopeWindow.HasValue)
         {
             var inWindow = pool.Where(s => (now - s.LastActivity) <= scopeWindow.Value).ToList();
-            candidates = inWindow.Count > 0 ? inWindow : pool.Take(18).ToList();
+            candidates = inWindow.Select(s=>s with { Messages=s.Messages.Where(m=>now-m.When<=scopeWindow.Value).ToArray() })
+                .Where(s=>s.Messages.Count>0).ToList();
         }
         else
         {
@@ -205,7 +241,7 @@ internal static class MemoryEngine
     /// <summary>
     /// Selects a diverse batch across incremental updates, all 4 categories (日常工作 / 个人生活 / 前沿探索 / 工程开发),
     /// all agents (Claude Host, Claude Cage, Codex, Antigravity), and distinct projects so noisy single-project bursts
-    /// never starve older unfinished threads like 面试准备, 签证申请, or 中期总结.
+    /// never starve older unfinished threads.
     /// </summary>
     private static List<PendingSessionWork> SelectStratifiedBatch(List<PendingSessionWork> pool, int maxCount)
     {
@@ -326,8 +362,8 @@ internal static class MemoryEngine
         if (users.Count > 0) AddUnique(users[0]);
         if (users.Count >= 3) AddUnique(users[^2]);
         if (users.Count >= 2) AddUnique(users[^1]);
+        if (assistants.Count >= 2) AddUnique(assistants[^2]);
         if (assistants.Count >= 1) AddUnique(assistants[^1]);
-        else if (assistants.Count >= 2) AddUnique(assistants[^2]);
 
         return result.OrderBy(m => m.When).ToList();
     }
@@ -364,7 +400,7 @@ internal static class MemoryEngine
         var dismissedSet = new HashSet<string>(memory.DismissedTopicIds, StringComparer.OrdinalIgnoreCase);
 
         // 0. Remove explicitly completed/obsolete trivial topics, BUT protect unfinished topics!
-        if (patch.RemoveTopicIds is { Count: > 0 })
+        if (memory.SchemaVersion < 5 && patch.RemoveTopicIds is { Count: > 0 })
         {
             var removeSet = new HashSet<string>(
                 patch.RemoveTopicIds.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()),
@@ -374,18 +410,19 @@ internal static class MemoryEngine
                 && (t.Status == "已告一段落" || t.NextGoals.Count == 0));
         }
 
-        // 1. Apply topic merges first (deduplicate overlapping older topics)
-        if (patch.MergeTopics is { Count: > 0 })
+        var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string Resolve(string id) => aliases.GetValueOrDefault(id.Trim(), id.Trim());
+        if (memory.SchemaVersion < 5 && patch.MergeTopics is { Count: > 0 })
         {
             foreach (var merge in patch.MergeTopics)
             {
                 if (string.IsNullOrWhiteSpace(merge.FromTopicId) || string.IsNullOrWhiteSpace(merge.IntoTopicId)) continue;
-                if (string.Equals(merge.FromTopicId, merge.IntoTopicId, StringComparison.OrdinalIgnoreCase)) continue;
-                var from = memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId, merge.FromTopicId, StringComparison.OrdinalIgnoreCase));
-                var into = memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId, merge.IntoTopicId, StringComparison.OrdinalIgnoreCase));
-                if (from is null || into is null) continue;
+                if (string.Equals(merge.FromTopicId, Resolve(merge.IntoTopicId), StringComparison.OrdinalIgnoreCase)) continue;
+                var from = memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId, Resolve(merge.FromTopicId), StringComparison.OrdinalIgnoreCase));
+                var into = memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId, Resolve(merge.IntoTopicId), StringComparison.OrdinalIgnoreCase));
+                if (from is null || into is null || from == into) continue;
 
-                MergeTopicInto(into, from);
+                MergeTopicInto(memory, into, from, aliases);
                 memory.Topics.Remove(from);
             }
         }
@@ -400,11 +437,16 @@ internal static class MemoryEngine
                 if (!string.IsNullOrWhiteSpace(up.TopicId) && dismissedSet.Contains(up.TopicId.Trim()))
                     continue;
 
-                var existing = FindMatchingTopic(memory.Topics, up.TopicId, up.Title);
+                up.TopicId = Resolve(up.TopicId ?? "");
+                var existing = memory.SchemaVersion >= 5
+                    ? memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId,up.TopicId,StringComparison.OrdinalIgnoreCase))
+                    : FindMatchingTopic(memory.Topics, up.TopicId, up.Title);
                 if (existing is null)
                 {
                     var candidateId = string.IsNullOrWhiteSpace(up.TopicId) ? MakeTopicId(up.Title) : up.TopicId.Trim();
                     if (dismissedSet.Contains(candidateId)) continue;
+                    if (memory.Topics.Any(t=>string.Equals(t.TopicId,candidateId,StringComparison.OrdinalIgnoreCase)))
+                        candidateId += "-"+Guid.NewGuid().ToString("N")[..8];
 
                     existing = new TopicThread
                     {
@@ -445,6 +487,8 @@ internal static class MemoryEngine
                     existing.DoneItems = ConsolidateBulletList(incomingDone, maxItems: 4);
 
                 var incomingNext = CleanBullets(up.NextGoals)
+                    .Where(g=>memory.SchemaVersion<5 || !CoreMemory.Optional(g) || existing.NextGoals.Contains(g)
+                        || memory.ManuallyReopenedTodos.Contains(g))
                     .Where(g => !IsMatchingAny(g, memory.ManuallyCompletedItems))
                     .ToList();
                 foreach (var reopened in memory.ManuallyReopenedTodos)
@@ -456,7 +500,10 @@ internal static class MemoryEngine
                     }
                 }
                 if (incomingNext.Count > 0 || existing.Status == "已告一段落")
-                    existing.NextGoals = ConsolidateBulletList(incomingNext, maxItems: 4);
+                    existing.NextGoals = ConsolidateBulletList(incomingNext, int.MaxValue)
+                        .Concat(existing.NextGoals.Skip(4).Where(g => existing.Status != "已告一段落"
+                            && !IsMatchingAny(g, incomingDone) && !IsMatchingAny(g, memory.ManuallyCompletedItems)))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
                 var linkedIds = (up.LinkedSessionIds ?? new List<string>())
                     .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -510,26 +557,11 @@ internal static class MemoryEngine
 
         // 3. Consolidate overlapping topics while protecting all distinct unfinished topics (up to MaxActiveTopics = 16)
         memory.Topics.RemoveAll(t => string.IsNullOrWhiteSpace(t.Title) || dismissedSet.Contains(t.TopicId));
-        AutoConsolidateOverlappingTopics(memory.Topics);
+        if (memory.SchemaVersion < 5) AutoConsolidateOverlappingTopics(memory, aliases);
+        foreach (var item in patch.PriorityItems ?? [])
+            item.TopicId = Resolve(item.TopicId ?? "");
 
-        if (memory.Topics.Count > MaxActiveTopics)
-        {
-            var unfinished = memory.Topics
-                .Where(t => t.Status != "已告一段落" && t.NextGoals.Count > 0)
-                .OrderByDescending(t => t.LastActivity)
-                .Take(MaxActiveTopics)
-                .ToList();
-            var completed = memory.Topics
-                .Except(unfinished)
-                .OrderByDescending(t => t.LastActivity)
-                .Take(Math.Max(0, MaxActiveTopics - unfinished.Count))
-                .ToList();
-            memory.Topics = unfinished.Concat(completed).OrderByDescending(t => t.LastActivity).ToList();
-        }
-        else
-        {
-            memory.Topics = memory.Topics.OrderByDescending(t => t.LastActivity).ToList();
-        }
+        memory.Topics = memory.Topics.OrderByDescending(t => t.LastActivity).ToList();
 
         // 4. Update global summaries & deterministic 2-way linked priority next steps
         if (!string.IsNullOrWhiteSpace(patch.CurrentFocus))
@@ -546,14 +578,14 @@ internal static class MemoryEngine
         {
             var s = work.Session;
             string assigned = "";
-            if (sessionToTopic.TryGetValue(s.Id, out var tid))
+            if (sessionToTopic.TryGetValue(s.Id, out var tid) && memory.Topics.Any(t => t.TopicId == Resolve(tid)))
             {
-                assigned = tid;
+                assigned = Resolve(tid);
             }
             else if (!string.IsNullOrWhiteSpace(work.ExistingTopicId)
-                     && memory.Topics.Any(t => string.Equals(t.TopicId, work.ExistingTopicId, StringComparison.OrdinalIgnoreCase)))
+                     && memory.Topics.Any(t => string.Equals(t.TopicId, Resolve(work.ExistingTopicId), StringComparison.OrdinalIgnoreCase)))
             {
-                assigned = work.ExistingTopicId;
+                assigned = Resolve(work.ExistingTopicId);
             }
             else
             {
@@ -580,18 +612,24 @@ internal static class MemoryEngine
             };
         }
 
-        memory.SchemaVersion = 4;
+        memory.SchemaVersion = Math.Max(4,memory.SchemaVersion);
         memory.LastInputHash = inputHash;
         memory.LastModelUsed = modelUsed;
         memory.EvolutionCount++;
         memory.UpdatedAt = DateTimeOffset.Now;
         memory.LastCloudUpdate = DateTimeOffset.Now;
+        if(memory.SchemaVersion>=5) CoreMemory.Reconcile(memory,memory.Work.Core);
     }
 
     // ==================== DETERMINISTIC 2-WAY PRIORITY ⇄ TOPIC LINKAGE ====================
 
     private static void SyncPriorityLinksFromPatch(MemoryDocument memory, MemoryEvolutionPatch patch)
     {
+        if(memory.SchemaVersion>=5)
+        {
+            PriorityBoard.Prepare(memory);
+            return;
+        }
         var rawCandidates = new List<(string TopicId, string Text)>();
         if (patch.PriorityItems is { Count: > 0 })
         {
@@ -613,6 +651,7 @@ internal static class MemoryEngine
             var built = new List<PriorityStepLink>();
             foreach (var (rawTid, rawText) in rawCandidates)
             {
+                if(memory.SchemaVersion>=5 && !memory.Topics.Any(t=>t.TopicId==rawTid&&t.NextGoals.Contains(rawText)))continue;
                 if (IsMatchingAny(rawText, memory.ManuallyCompletedItems) || IsMatchingAny(rawText, memory.CompletedPrioritySteps))
                     continue;
                 if (built.Any(b => IsSameStepText(b.Text, rawText)))
@@ -625,7 +664,7 @@ internal static class MemoryEngine
                     BoundGoalText = rawText,
                     IsCompleted = false
                 });
-                if (built.Count >= 5) break;
+                if (memory.SchemaVersion<5 && built.Count >= 5) break;
             }
             memory.PriorityLinks = built;
         }
@@ -640,9 +679,9 @@ internal static class MemoryEngine
     /// </summary>
     public static bool RebindPriorityLinks(MemoryDocument memory)
     {
+        if(memory.SchemaVersion>=5)return PriorityBoard.Prepare(memory);
         bool changed = false;
         var activeTopics = memory.Topics.Where(t => t.Status != "已告一段落" || t.NextGoals.Count > 0).ToList();
-        if (activeTopics.Count == 0) return false;
 
         var validLinks = new List<PriorityStepLink>();
         foreach (var link in memory.PriorityLinks)
@@ -653,6 +692,12 @@ internal static class MemoryEngine
             var topic = FindTopicForPriorityStep(memory.Topics, link.TopicId, text);
             if (topic is null)
             {
+                if (validLinks.Any(l => string.IsNullOrEmpty(l.TopicId) && IsSameStepText(l.Text, text)))
+                {
+                    changed = true;
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(link.TopicId)) { link.TopicId = ""; changed = true; }
                 validLinks.Add(link);
                 continue;
             }
@@ -686,10 +731,7 @@ internal static class MemoryEngine
                 else
                 {
                     // Ensure this priority action actually appears in the bound topic's NextGoals so both cards display & toggle it together
-                    if (topic.NextGoals.Count < 4)
-                        topic.NextGoals.Insert(0, text);
-                    else
-                        topic.NextGoals[^1] = text;
+                    topic.NextGoals.Insert(0, text);
                     link.BoundGoalText = text;
                     changed = true;
                 }
@@ -715,7 +757,7 @@ internal static class MemoryEngine
         }
 
         // Top up priority steps from top active topics if fewer than 3 active links exist
-        if (validLinks.Count(l => !l.IsCompleted) < 3)
+        if (memory.SchemaVersion<5 && validLinks.Count(l => !l.IsCompleted) < 3)
         {
             foreach (var topic in activeTopics.OrderByDescending(t => t.LastActivity))
             {
@@ -736,28 +778,30 @@ internal static class MemoryEngine
             }
         }
 
-        memory.PriorityLinks = validLinks.Take(5).ToList();
+        memory.PriorityLinks = validLinks;
         return changed;
     }
 
     public static TopicThread? CompletePriorityLink(MemoryDocument memory, PriorityStepLink link)
     {
         link.IsCompleted = true;
+        if(link.UserSelected&&link.TopicId.Length==0)return null;
         RecordManualCompletion(memory, link.Text);
         if (!string.IsNullOrWhiteSpace(link.BoundGoalText) && link.BoundGoalText != link.Text)
             RecordManualCompletion(memory, link.BoundGoalText);
 
-        var topic = FindTopicForPriorityStep(memory.Topics, link.TopicId, link.BoundGoalText.Length > 0 ? link.BoundGoalText : link.Text);
+        var topic = memory.Topics.FirstOrDefault(t => !string.IsNullOrEmpty(link.TopicId) && string.Equals(t.TopicId, link.TopicId, StringComparison.OrdinalIgnoreCase));
         if (topic is null) return null;
 
         link.TopicId = topic.TopicId;
-        var targetGoal = FindBestMatchingBullet(
+        if(link.UserSelected&&!topic.NextGoals.Contains(link.BoundGoalText))return null;
+        var targetGoal = link.UserSelected ? link.BoundGoalText : FindBestMatchingBullet(
                              !string.IsNullOrWhiteSpace(link.BoundGoalText) ? link.BoundGoalText : link.Text,
                              topic.NextGoals,
                              minThreshold: 0.28)
                          ?? (!string.IsNullOrWhiteSpace(link.BoundGoalText) ? link.BoundGoalText : link.Text);
 
-        topic.NextGoals.RemoveAll(g => IsSameStepText(g, targetGoal) || IsSameStepText(g, link.Text));
+        topic.NextGoals.RemoveAll(g => link.UserSelected ? g==targetGoal : IsSameStepText(g, targetGoal) || IsSameStepText(g, link.Text));
         if (!topic.DoneItems.Any(d => IsSameStepText(d, targetGoal)))
             topic.DoneItems.Insert(0, targetGoal);
         link.BoundGoalText = targetGoal;
@@ -771,17 +815,18 @@ internal static class MemoryEngine
     public static TopicThread? ReopenPriorityLink(MemoryDocument memory, PriorityStepLink link)
     {
         link.IsCompleted = false;
+        if(link.UserSelected&&link.TopicId.Length==0)return null;
         RecordManualReopen(memory, link.Text);
         if (!string.IsNullOrWhiteSpace(link.BoundGoalText) && link.BoundGoalText != link.Text)
             RecordManualReopen(memory, link.BoundGoalText);
 
-        var topic = FindTopicForPriorityStep(memory.Topics, link.TopicId, link.BoundGoalText.Length > 0 ? link.BoundGoalText : link.Text);
+        var topic = memory.Topics.FirstOrDefault(t => !string.IsNullOrEmpty(link.TopicId) && string.Equals(t.TopicId, link.TopicId, StringComparison.OrdinalIgnoreCase));
         if (topic is null) return null;
 
         link.TopicId = topic.TopicId;
         var restoreText = !string.IsNullOrWhiteSpace(link.BoundGoalText) ? link.BoundGoalText : link.Text;
 
-        topic.DoneItems.RemoveAll(d => IsSameStepText(d, restoreText) || IsSameStepText(d, link.Text));
+        topic.DoneItems.RemoveAll(d => link.UserSelected ? d==restoreText : IsSameStepText(d, restoreText) || IsSameStepText(d, link.Text));
         if (!topic.NextGoals.Any(g => IsSameStepText(g, restoreText)))
             topic.NextGoals.Insert(0, restoreText);
         if (topic.Status == "已告一段落")
@@ -805,9 +850,8 @@ internal static class MemoryEngine
         bool touchedPriority = false;
         foreach (var link in memory.PriorityLinks)
         {
-            bool sameTopic = string.IsNullOrWhiteSpace(link.TopicId)
-                             || string.Equals(link.TopicId, topic.TopicId, StringComparison.OrdinalIgnoreCase);
-            if (sameTopic && (IsSameStepText(link.BoundGoalText, goal) || IsSameStepText(link.Text, goal)))
+            bool sameTopic = string.Equals(link.TopicId, topic.TopicId, StringComparison.OrdinalIgnoreCase);
+            if (sameTopic && (!link.UserSelected||link.BoundGoalText==goal) && (IsSameStepText(link.BoundGoalText, goal) || IsSameStepText(link.Text, goal)))
             {
                 link.TopicId = topic.TopicId;
                 link.BoundGoalText = goal;
@@ -832,9 +876,8 @@ internal static class MemoryEngine
         bool touchedPriority = false;
         foreach (var link in memory.PriorityLinks)
         {
-            bool sameTopic = string.IsNullOrWhiteSpace(link.TopicId)
-                             || string.Equals(link.TopicId, topic.TopicId, StringComparison.OrdinalIgnoreCase);
-            if (sameTopic && (IsSameStepText(link.BoundGoalText, doneItem) || IsSameStepText(link.Text, doneItem)))
+            bool sameTopic = string.Equals(link.TopicId, topic.TopicId, StringComparison.OrdinalIgnoreCase);
+            if (sameTopic && (!link.UserSelected||link.BoundGoalText==doneItem) && (IsSameStepText(link.BoundGoalText, doneItem) || IsSameStepText(link.Text, doneItem)))
             {
                 link.TopicId = topic.TopicId;
                 link.BoundGoalText = doneItem;
@@ -854,8 +897,7 @@ internal static class MemoryEngine
         topic.Status = "已归档";
         topic.ArchivedAt = DateTimeOffset.Now;
         memory.ArchivedTopics.Insert(0, topic);
-        if (memory.ArchivedTopics.Count > 60)
-            memory.ArchivedTopics.RemoveRange(60, memory.ArchivedTopics.Count - 60);
+
 
         if (!string.IsNullOrWhiteSpace(topic.TopicId)
             && !memory.DismissedTopicIds.Contains(topic.TopicId, StringComparer.OrdinalIgnoreCase))
@@ -935,17 +977,15 @@ internal static class MemoryEngine
             {
                 var ng = NormalizeKey(g);
                 if (ng.Length == 0) continue;
-                double sim = (norm == ng || norm.Contains(ng, StringComparison.Ordinal) || ng.Contains(norm, StringComparison.Ordinal))
-                    ? 0.95
-                    : ComputeBigramSimilarity(norm, ng);
+                double sim = StepSimilarity(norm, ng);
                 if (sim > bestScore) { bestScore = sim; bestTopic = t; }
             }
 
-            double titleSim = ComputeBigramSimilarity(norm, NormalizeKey(t.Title + " " + t.ContextSummary)) * 0.85;
+            double titleSim = StepSimilarity(norm, NormalizeKey(t.Title + " " + t.ContextSummary)) * 0.85;
             if (titleSim > bestScore) { bestScore = titleSim; bestTopic = t; }
         }
 
-        return bestScore >= 0.16 ? bestTopic : topics.OrderByDescending(t => t.LastActivity).FirstOrDefault();
+        return bestScore >= 0.16 ? bestTopic : null;
     }
 
     private static TopicThread? FindBestTopicForSession(List<TopicThread> topics, SessionRecord s)
@@ -979,9 +1019,7 @@ internal static class MemoryEngine
         {
             var normC = NormalizeKey(c);
             if (normC.Length == 0) continue;
-            if (normT == normC || normT.Contains(normC, StringComparison.Ordinal) || normC.Contains(normT, StringComparison.Ordinal))
-                return c;
-            double sim = ComputeBigramSimilarity(normT, normC);
+            double sim = StepSimilarity(normT, normC);
             if (sim > bestSim) { bestSim = sim; best = c; }
         }
         return bestSim >= minThreshold ? best : null;
@@ -993,10 +1031,17 @@ internal static class MemoryEngine
         var na = NormalizeKey(a);
         var nb = NormalizeKey(b);
         if (na.Length == 0 || nb.Length == 0) return false;
-        return na == nb
-               || na.Contains(nb, StringComparison.Ordinal)
-               || nb.Contains(na, StringComparison.Ordinal)
-               || ComputeBigramSimilarity(na, nb) >= 0.56;
+        return StepSimilarity(na, nb) >= 0.56;
+    }
+
+    private static double StepSimilarity(string a, string b)
+    {
+        if (a.Length == 0 || b.Length == 0) return 0;
+        if (a == b) return 1;
+        if (Math.Min(a.Length, b.Length) < 6) return 0;
+        if (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal))
+            return 0.95;
+        return ComputeBigramSimilarity(a, b);
     }
 
     private static TopicThread? FindMatchingTopic(List<TopicThread> topics, string? topicId, string title)
@@ -1018,14 +1063,30 @@ internal static class MemoryEngine
             .FirstOrDefault();
     }
 
-    private static void MergeTopicInto(TopicThread into, TopicThread from)
+    private static void MergeTopicInto(MemoryDocument memory, TopicThread into, TopicThread from,
+        Dictionary<string, string> aliases)
     {
+        bool WasSource(string id) => string.Equals(id, from.TopicId, StringComparison.OrdinalIgnoreCase);
+        if (!WasSource(into.TopicId))
+        {
+            foreach (var id in aliases.Keys.Where(k => WasSource(aliases[k])).ToArray())
+                aliases[id] = into.TopicId;
+            aliases[from.TopicId] = into.TopicId;
+            foreach (var cursor in memory.SyncedSessions.Values)
+                if (WasSource(cursor.AssignedTopicId)) cursor.AssignedTopicId = into.TopicId;
+            foreach (var link in memory.PriorityLinks)
+                if (WasSource(link.TopicId)) link.TopicId = into.TopicId;
+            if (memory.ManualCategoryOverrides.Remove(from.TopicId, out var category))
+                memory.ManualCategoryOverrides.TryAdd(into.TopicId, category);
+            if (memory.ManualCategoryOverrides.TryGetValue(into.TopicId, out var manual))
+                into.Category = manual;
+        }
         if (string.IsNullOrWhiteSpace(into.ContextSummary) && !string.IsNullOrWhiteSpace(from.ContextSummary))
             into.ContextSummary = from.ContextSummary;
         if (string.IsNullOrWhiteSpace(into.Category) && !string.IsNullOrWhiteSpace(from.Category))
             into.Category = from.Category;
         into.DoneItems = ConsolidateBulletList(into.DoneItems.Concat(from.DoneItems).ToList(), maxItems: 4);
-        into.NextGoals = ConsolidateBulletList(into.NextGoals.Concat(from.NextGoals).ToList(), maxItems: 4);
+        into.NextGoals = into.NextGoals.Concat(from.NextGoals).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         into.Sources = into.Sources.Concat(from.Sources).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         into.SessionIds = into.SessionIds.Concat(from.SessionIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         into.SessionCount = Math.Max(into.SessionIds.Count, Math.Max(into.SessionCount, from.SessionCount));
@@ -1033,8 +1094,10 @@ internal static class MemoryEngine
         if (from.LastActivity > into.LastActivity) into.LastActivity = from.LastActivity;
     }
 
-    internal static void AutoConsolidateOverlappingTopics(List<TopicThread> topics)
+    internal static void AutoConsolidateOverlappingTopics(MemoryDocument memory, Dictionary<string, string>? aliases = null)
     {
+        aliases ??= new(StringComparer.OrdinalIgnoreCase);
+        var topics = memory.Topics;
         var ordered = topics.OrderByDescending(t => t.LastActivity).ToList();
         for (int i = 0; i < ordered.Count; i++)
         {
@@ -1052,9 +1115,9 @@ internal static class MemoryEngine
                                        || normB.Contains(normA[..Math.Min(6, normA.Length)], StringComparison.Ordinal))
                                    && titleSim >= 0.38;
 
-                if (sharedSession || titleSim >= 0.52 || prefixMatch)
+                if (memory.SchemaVersion < 5 && (sharedSession || titleSim >= 0.52 || prefixMatch))
                 {
-                    MergeTopicInto(primary, candidate);
+                    MergeTopicInto(memory, primary, candidate, aliases);
                     topics.Remove(candidate);
                     ordered.RemoveAt(j);
                 }
@@ -1076,10 +1139,7 @@ internal static class MemoryEngine
             int dupIdx = -1;
             for (int i = 0; i < norms.Count; i++)
             {
-                if (norms[i] == norm
-                    || norms[i].Contains(norm, StringComparison.Ordinal)
-                    || norm.Contains(norms[i], StringComparison.Ordinal)
-                    || ComputeBigramSimilarity(norms[i], norm) >= 0.58)
+                if (StepSimilarity(norms[i], norm) >= 0.58)
                 {
                     dupIdx = i;
                     break;
@@ -1112,10 +1172,7 @@ internal static class MemoryEngine
         {
             var normP = NormalizeKey(item);
             if (normP.Length == 0) continue;
-            if (normC == normP
-                || normC.Contains(normP, StringComparison.Ordinal)
-                || normP.Contains(normC, StringComparison.Ordinal)
-                || ComputeBigramSimilarity(normC, normP) >= threshold)
+            if (StepSimilarity(normC, normP) >= threshold)
                 return true;
         }
         return false;

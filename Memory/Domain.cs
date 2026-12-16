@@ -1,0 +1,108 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+
+namespace WhatHaveIDone;
+
+internal sealed class Workspace
+{
+    public List<RetiredGoal> Retired { get; set; } = [];
+    public HashSet<string> RestoredGoals { get; set; } = [];
+    public Dictionary<string,Digest> Summaries { get; set; } = new();
+    public Dictionary<string,Digest> Curated { get; set; } = new();
+    public List<Instruction> Core { get; set; } = [];
+    public List<Direction> Directions { get; set; } = [];
+    public List<Note> Notes { get; set; } = [];
+    public List<Proposal> Pending { get; set; } = [];
+    public HashSet<string> Dismissed { get; set; } = [];
+    public HashSet<string> Committed { get; set; } = [];
+    public HashSet<string> Reviewed { get; set; } = [];
+    public List<string> Audit { get; set; } = [];
+    public List<string> LastSelection { get; set; } = [];
+    public DateTimeOffset LastDream { get; set; }
+    public HashSet<string> Forgotten { get; set; } = [];
+    public Dictionary<string,string> ProjectAliases { get; set; } = [];
+    public List<DirectionMerge> Merges { get; set; } = [];
+    public void Join(Direction source, Direction target)
+    {
+        if(source.Id==target.Id || source.Projects.Count!=1 || !source.Projects.SequenceEqual(target.Projects)
+            || Merges.Any(x=>x.Target==source.Id||x.Target==target.Id))
+            throw new InvalidOperationException("仅支持合并同项目独立方向");
+        if(Pending.Any(p=>p.DirectionId==source.Id||p.DirectionId==target.Id))
+            throw new InvalidOperationException("请先处理待审建议");
+        target.Revision++;
+        Merges.Add(new(source,target.Id,source.Items.Select(i=>i.Id).ToArray(),
+            Notes.Where(n=>n.DirectionId==source.Id).Select(n=>n.Id).ToArray()));
+        target.Items.AddRange(source.Items);
+        for(int i=0;i<Notes.Count;i++)
+            if(Notes[i].DirectionId==source.Id)Notes[i]=Notes[i] with { DirectionId=target.Id };
+        Directions.Remove(source);
+        Audit.Add($"{DateTime.Now:g} · 合并方向 {source.Id} → {target.Id}");
+    }
+    public void Split(Direction target)
+    {
+        var merge=Merges.Single(x=>x.Target==target.Id);
+        var original=merge.Source;
+        original.Items=target.Items.Where(x=>merge.Items.Contains(x.Id)).ToList();
+        target.Items.RemoveAll(x=>merge.Items.Contains(x.Id));
+        for(int i=0;i<Notes.Count;i++)
+            if(merge.Notes.Contains(Notes[i].Id))Notes[i]=Notes[i] with { DirectionId=original.Id };
+        target.Revision++;
+        original.Revision++;
+        Directions.Add(original);
+        Merges.Remove(merge);
+        Audit.Add($"{DateTime.Now:g} · 拆回方向 {original.Id}");
+    }
+    public void Forget(Note n)
+    {
+        if(n.Locked) throw new InvalidOperationException("请先解锁");
+        var keys=n.Sources.ToHashSet();
+        if(Notes.Any(x=>x.Locked && x.Sources.Any(keys.Contains)))
+            throw new InvalidOperationException("请先解除关联笔记的锁定");
+        Forgotten.UnionWith(keys);
+        foreach(var x in Core.Where(x=>x.Sources.Any(keys.Contains))){Curated.Remove(x.Id);Summaries.Remove(x.Id);}
+        Core.RemoveAll(x=>x.Sources.Any(keys.Contains));
+        Notes.RemoveAll(x=>x.Sources.Any(keys.Contains));
+        Pending.RemoveAll(x=>x.Sources.Any(keys.Contains));
+        Committed.ExceptWith(keys);
+        LastSelection.RemoveAll(keys.Contains);
+        Directions.Single(d=>d.Id==n.DirectionId).Revision++;
+        Audit.Add($"{DateTime.Now:g} · 已排除 {keys.Count} 条来源");
+    }
+}
+
+internal sealed class Direction
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public List<string> Projects { get; set; } = [];
+    public HashSet<string> Materials { get; set; } = [];
+    public List<WorkItem> Items { get; set; } = [];
+    public string Goal { get; set; } = "";
+    public string Acceptance { get; set; } = "";
+    public DateTimeOffset Progress { get; set; } = DateTimeOffset.Now;
+    public DateTimeOffset Snooze { get; set; }
+    public bool Paused { get; set; }
+    public int Revision { get; set; }
+}
+internal sealed class WorkItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Text { get; set; } = "";
+    public string State { get; set; } = "可以继续";
+    public string Project { get; set; } = "";
+    public bool Pinned { get; set; }
+    public DateTime? Due { get; set; }
+    public int Unblocks { get; set; }
+    public DateTimeOffset Snooze { get; set; }
+}
+internal sealed record Note(string Id,string Project,string DirectionId,string Kind,string Text,
+    string[] Sources,DateTimeOffset Created,bool Locked=false,string? Replaces=null,bool Revoked=false,string? Reason=null);
+internal sealed record Proposal(string Project,string DirectionId,int Revision,string Kind,string Text,
+    string[] Sources,string Reason,string? Replaces=null)
+{
+    public string Key => EvidenceIndex.Hash(System.Text.Json.JsonSerializer.Serialize(
+        new {Project, DirectionId, Kind, Text, Ids=Sources.Order().ToArray(), Replaces}));
+}
+
+internal sealed record DirectionMerge(Direction Source,string Target,string[] Items,string[] Notes);

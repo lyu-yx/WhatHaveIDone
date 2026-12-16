@@ -81,8 +81,8 @@ internal static class AgentLauncher
         SessionRecord? target = null;
         if (!string.IsNullOrWhiteSpace(preferredSource))
         {
-            target = linked.FirstOrDefault(s => string.Equals(s.Source, preferredSource, StringComparison.OrdinalIgnoreCase))
-                     ?? allSessions.FirstOrDefault(s => string.Equals(s.Source, preferredSource, StringComparison.OrdinalIgnoreCase));
+            target = linked.FirstOrDefault(s => string.Equals(s.Source, preferredSource, StringComparison.OrdinalIgnoreCase));
+            if (target is null) return $"该话题暂无 {preferredSource} 的可用会话";
         }
         else
         {
@@ -187,7 +187,7 @@ internal static class AgentLauncher
             ? s.WorkingDirectory
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        if (!string.IsNullOrWhiteSpace(claudeCli) && !string.IsNullOrWhiteSpace(s.RawSessionId))
+        if (!string.IsNullOrWhiteSpace(claudeCli) && ValidSessionId(s.RawSessionId))
         {
             LaunchInTerminal(cwd, $"\"{claudeCli}\" --resume {s.RawSessionId}");
             return $"已在终端恢复 Claude 会话 · {s.ProjectName}";
@@ -238,7 +238,7 @@ internal static class AgentLauncher
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrWhiteSpace(codexCli))
         {
-            var args = !string.IsNullOrWhiteSpace(s.RawSessionId) ? $"\"{codexCli}\" resume {s.RawSessionId}" : $"\"{codexCli}\"";
+            var args = ValidSessionId(s.RawSessionId) ? $"\"{codexCli}\" resume {s.RawSessionId}" : $"\"{codexCli}\"";
             LaunchInTerminal(cwd, args);
             return $"已在终端打开 Codex · {s.ProjectName}";
         }
@@ -371,6 +371,10 @@ internal static class AgentLauncher
         || procName.Equals("cmd", StringComparison.OrdinalIgnoreCase)
         || procName.Equals("Code", StringComparison.OrdinalIgnoreCase)
         || procName.Equals("Cursor", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ValidSessionId(string? id) =>
+        id is { Length: > 0 and <= 256 } && char.IsAsciiLetterOrDigit(id[0])
+        && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static void LaunchInTerminal(string cwd, string command)
     {

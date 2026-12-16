@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -156,6 +158,8 @@ internal static class CageVmSync
     private static List<string> GetCageProfileDirs()
     {
         var list = new List<string>();
+        if (Directory.Exists(UserOptions.Current.CageProfileDirectory))
+            list.Add(UserOptions.Current.CageProfileDirectory);
         var envCfg = Environment.GetEnvironmentVariable("CLAUDE_CAGE_CONFIG");
         if (!string.IsNullOrWhiteSpace(envCfg))
         {
@@ -314,7 +318,7 @@ internal static class CageVmSync
                 ? $"tail -c +{startByteOneBased} '{escapedRemote}' 2>/dev/null"
                 : $"cat '{escapedRemote}' 2>/dev/null";
 
-            if (StreamSshToFile(sshExe, vm, fetchCmd, localFile, append: startByteOneBased > 1, timeoutMs: 5000))
+            if (StreamSshToFile(sshExe, vm, fetchCmd, localFile, remoteSize, append: startByteOneBased > 1, timeoutMs: 5000))
             {
                 ApplyMtime(localFile, (long)mtimeUnix);
                 syncedThisPass++;
@@ -322,62 +326,71 @@ internal static class CageVmSync
         }
     }
 
+    private static async Task<bool> CopySshAsync(string exe, CageVmEndpoint vm, string command, Stream output, int timeoutMs)
+    {
+        var start = new ProcessStartInfo(exe)
+        {
+            CreateNoWindow = true, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (string arg in new[] { "-F", vm.SshConfigPath, "-o", "UserKnownHostsFile=NUL",
+            "-o", "ConnectTimeout=2", "-o", "BatchMode=yes", "--", vm.HostAlias, command })
+            start.ArgumentList.Add(arg);
+
+        using var process = Process.Start(start);
+        if (process is null) return false;
+        using var timeout = new CancellationTokenSource(timeoutMs);
+        using var kill = timeout.Token.Register(() =>
+        {
+            try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+        });
+        try
+        {
+            await Task.WhenAll(
+                process.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token),
+                process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token),
+                process.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+            return !timeout.IsCancellationRequested && process.ExitCode == 0;
+        }
+        catch
+        {
+            try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+            throw;
+        }
+    }
+
     private static string? RunSshText(string sshExe, CageVmEndpoint vm, string remoteCommand, int timeoutMs)
     {
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = sshExe,
-                Arguments = $"-F \"{vm.SshConfigPath}\" -o UserKnownHostsFile=NUL -o ConnectTimeout=2 -o BatchMode=yes {vm.HostAlias} \"{remoteCommand.Replace("\"", "\\\"")}\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8
-            };
-            using var proc = Process.Start(psi);
-            if (proc is null) return null;
-            var output = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(timeoutMs))
-            {
-                try { proc.Kill(); } catch { }
-                return null;
-            }
-            return output;
+            using var output = new MemoryStream();
+            return CopySshAsync(sshExe, vm, remoteCommand, output, timeoutMs).GetAwaiter().GetResult()
+                ? Encoding.UTF8.GetString(output.ToArray()) : null;
         }
-        catch { return null; }
+        catch (Exception) { return null; }
     }
 
-    private static bool StreamSshToFile(string sshExe, CageVmEndpoint vm, string remoteCommand, string localPath, bool append, int timeoutMs)
+    private static bool StreamSshToFile(string sshExe, CageVmEndpoint vm, string remoteCommand,
+        string localPath, long expectedSize, bool append, int timeoutMs)
     {
+        string temp = localPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var psi = new ProcessStartInfo
+            using (var output = File.Create(temp))
             {
-                FileName = sshExe,
-                Arguments = $"-F \"{vm.SshConfigPath}\" -o UserKnownHostsFile=NUL -o ConnectTimeout=2 -o BatchMode=yes {vm.HostAlias} \"{remoteCommand}\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            using var proc = Process.Start(psi);
-            if (proc is null) return false;
-
-            using (var fs = new FileStream(localPath, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read))
-            {
-                proc.StandardOutput.BaseStream.CopyTo(fs);
+                if (append)
+                {
+                    using var existing = File.OpenRead(localPath);
+                    existing.CopyTo(output);
+                }
+                if (!CopySshAsync(sshExe, vm, remoteCommand, output, timeoutMs).GetAwaiter().GetResult()
+                    || output.Length < expectedSize || output.Length > 60_000_000) return false;
             }
-
-            if (!proc.WaitForExit(timeoutMs))
-            {
-                try { proc.Kill(); } catch { }
-                return false;
-            }
-            return proc.ExitCode == 0;
+            File.Move(temp, localPath, true);
+            return true;
         }
-        catch { return false; }
+        catch (Exception) { return false; }
+        finally { try { File.Delete(temp); } catch (Exception) { } }
     }
 
     // ==================== 2. ZERO-RAM OFFLINE QCOW2 + EXT4 READER ====================
@@ -408,7 +421,9 @@ internal static class CageVmSync
                 var data = reader.ReadFileBytes(entry.InodeNumber, (int)Math.Min(entry.Size, 40_000_000));
                 if (data.Length > 0)
                 {
-                    File.WriteAllBytes(localFile, data);
+                    var temp = localFile + ".tmp";
+                    File.WriteAllBytes(temp, data);
+                    File.Move(temp, localFile, true);
                     ApplyMtime(localFile, entry.MtimeUnix);
                 }
             }
@@ -497,7 +512,7 @@ internal static class CageVmSync
             {
                 fs = new FileStream(qcow2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 Span<byte> hdr = stackalloc byte[72];
-                if (fs.Read(hdr) < 48) { fs.Dispose(); return null; }
+                fs.ReadExactly(hdr);
 
                 if (hdr[0] != (byte)'Q' || hdr[1] != (byte)'F' || hdr[2] != (byte)'I' || hdr[3] != 0xFB)
                 {
@@ -522,7 +537,7 @@ internal static class CageVmSync
                 {
                     var bfBytes = new byte[bfSize];
                     fs.Seek((long)bfOff, SeekOrigin.Begin);
-                    if (fs.Read(bfBytes) == (int)bfSize)
+                    fs.ReadExactly(bfBytes);
                     {
                         var bfPath = Encoding.UTF8.GetString(bfBytes);
                         if (!Path.IsPathRooted(bfPath))
@@ -533,7 +548,8 @@ internal static class CageVmSync
 
                 var l1Raw = new byte[l1Size * 8];
                 fs.Seek((long)l1Off, SeekOrigin.Begin);
-                if (fs.Read(l1Raw) < l1Raw.Length) { backing?.Dispose(); fs.Dispose(); return null; }
+                try { fs.ReadExactly(l1Raw); }
+                catch { backing?.Dispose(); throw; }
 
                 var l1 = new ulong[l1Size];
                 for (int i = 0; i < l1Size; i++)
@@ -644,6 +660,15 @@ internal static class CageVmSync
             return ino;
         }
 
+        private static long InodeSize(byte[] inode)
+        {
+            long low = BinaryPrimitives.ReadUInt32LittleEndian(inode.AsSpan(4, 4));
+            var mode = BinaryPrimitives.ReadUInt16LittleEndian(inode);
+            if ((mode & 0xF000) != 0x8000) return low;
+            long high = BinaryPrimitives.ReadUInt32LittleEndian(inode.AsSpan(108, 4));
+            return (high << 32) | low;
+        }
+
         private void WalkJsonlRecursive(uint dirIno, string prefix, int depth, List<Ext4FileHit> hits)
         {
             if (depth > 4 || hits.Count >= 160) return;
@@ -658,7 +683,7 @@ internal static class CageVmSync
                 else if (name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
                 {
                     var inodeBuf = ReadInode(ino);
-                    long sz = BinaryPrimitives.ReadUInt32LittleEndian(inodeBuf.AsSpan(4, 4));
+                    long sz = InodeSize(inodeBuf);
                     long mtime = BinaryPrimitives.ReadUInt32LittleEndian(inodeBuf.AsSpan(16, 4));
                     hits.Add(new Ext4FileHit(full, ino, sz, mtime));
                 }
@@ -703,9 +728,7 @@ internal static class CageVmSync
         {
             var inode = ReadInode(ino);
             ushort mode = BinaryPrimitives.ReadUInt16LittleEndian(inode.AsSpan(0, 2));
-            long sizeLo = BinaryPrimitives.ReadUInt32LittleEndian(inode.AsSpan(4, 4));
-            long sizeHi = (mode & 0xF000) == 0x8000 ? BinaryPrimitives.ReadUInt32LittleEndian(inode.AsSpan(108, 4)) : 0;
-            int fsize = (int)Math.Min((sizeHi << 32) | sizeLo, maxBytes);
+            int fsize = (int)Math.Min(InodeSize(inode), maxBytes);
             if (fsize <= 0) return Array.Empty<byte>();
 
             uint flags = BinaryPrimitives.ReadUInt32LittleEndian(inode.AsSpan(32, 4));
@@ -814,7 +837,7 @@ internal static class CageVmSync
             {
                 var raw = new byte[_clusterSize];
                 _stream.Seek((long)l2Off, SeekOrigin.Begin);
-                _ = _stream.Read(raw, 0, _clusterSize);
+                _stream.ReadExactly(raw);
                 l2 = new ulong[l2Entries];
                 for (int i = 0; i < l2Entries; i++)
                     l2[i] = BinaryPrimitives.ReadUInt64BigEndian(raw.AsSpan(i * 8, 8));
@@ -834,17 +857,12 @@ internal static class CageVmSync
                 int sectors = (int)((desc >> x) & ((1UL << (_clusterBits - 8)) - 1)) + 1;
                 var compBuf = new byte[sectors * 512];
                 _stream.Seek(compOff, SeekOrigin.Begin);
-                int read = _stream.Read(compBuf, 0, compBuf.Length);
+                _stream.ReadExactly(compBuf);
+                int read = compBuf.Length;
                 data = new byte[_clusterSize];
                 using var ms = new MemoryStream(compBuf, 0, read);
                 using var deflate = new DeflateStream(ms, CompressionMode.Decompress);
-                int total = 0;
-                while (total < _clusterSize)
-                {
-                    int n = deflate.Read(data, total, _clusterSize - total);
-                    if (n <= 0) break;
-                    total += n;
-                }
+                deflate.ReadExactly(data);
             }
             else if ((desc & 1UL) != 0)
             {
@@ -857,7 +875,7 @@ internal static class CageVmSync
                     return _backing is not null ? _backing.ReadCluster(cidx) : new byte[_clusterSize];
                 data = new byte[_clusterSize];
                 _stream.Seek(hostOff, SeekOrigin.Begin);
-                _ = _stream.Read(data, 0, _clusterSize);
+                _stream.ReadExactly(data);
             }
 
             if (_clusterCache.Count > 160) _clusterCache.Clear();

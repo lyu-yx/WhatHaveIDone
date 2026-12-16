@@ -19,8 +19,8 @@ internal static class ThemeManager
         var effectiveAlpha = IsUltraDark ? Math.Clamp(alpha + 0.05, 0.14, 1.00) : alpha;
 
         byte shellA = (byte)Math.Round(effectiveAlpha * 255);
-        byte cardA = (byte)Math.Round(Math.Clamp(effectiveAlpha * (dark ? 0.68 : 0.84), dark ? 0.12 : 0.22, 0.96) * 255);
-        byte focusCardA = (byte)Math.Round(Math.Clamp(effectiveAlpha * (dark ? 0.82 : 0.92), dark ? 0.20 : 0.34, 0.98) * 255);
+        byte cardA = (byte)Math.Round(Math.Clamp(effectiveAlpha * (dark ? 0.68 : 0.84), dark ? 0.32 : 0.40, 0.96) * 255);
+        byte focusCardA = (byte)Math.Round(Math.Clamp(effectiveAlpha * (dark ? 0.82 : 0.92), dark ? 0.38 : 0.44, 0.98) * 255);
         byte subtleA = (byte)Math.Round(Math.Clamp(effectiveAlpha * (dark ? 0.26 : 0.18), 0.08, 0.38) * 255);
 
         if (dark)
@@ -70,7 +70,7 @@ internal static class ThemeManager
 
             SetBrush(resources, "TextPrimaryBrush", Color.FromRgb(245, 248, 252));
             SetBrush(resources, "TextSecondaryBrush", Color.FromRgb(203, 215, 230));
-            SetBrush(resources, "TextMutedBrush", Color.FromRgb(148, 165, 188));
+            SetBrush(resources, "TextMutedBrush", alpha < 0.36 ? Color.FromRgb(206, 217, 230) : Color.FromRgb(148, 165, 188));
 
             SetBrush(resources, "AccentBrush", Color.FromRgb(126, 214, 202));
             SetBrush(resources, "AccentSoftBrush", Color.FromArgb(38, 126, 214, 202));
@@ -142,13 +142,13 @@ internal static class ThemeManager
                 (0.0, Color.FromArgb(148, 15, 118, 110)),
                 (1.0, Color.FromArgb(100, 38, 102, 146)));
 
-            SetBrush(resources, "DoneBoxBgBrush", Color.FromArgb(175, 237, 248, 242));
+            SetBrush(resources, "DoneBoxBgBrush", Color.FromArgb(153, 237, 248, 242));
             SetBrush(resources, "DoneBoxBorderBrush", Color.FromArgb(90, 21, 128, 61));
             SetBrush(resources, "DoneBadgeBgBrush", Color.FromArgb(46, 21, 128, 61));
 
             SetGradient(resources, "GoalBoxBgBrush", new Point(0, 0), new Point(1, 0),
-                (0.0, Color.FromArgb(190, 230, 244, 245)),
-                (1.0, Color.FromArgb(165, 238, 246, 252)));
+                (0.0, Color.FromArgb(167, 230, 244, 245)),
+                (1.0, Color.FromArgb(146, 238, 246, 252)));
             SetBrush(resources, "GoalBoxBorderBrush", Color.FromArgb(124, 15, 118, 110));
             SetBrush(resources, "GoalBadgeBgBrush", Color.FromArgb(44, 15, 118, 110));
 
@@ -159,7 +159,7 @@ internal static class ThemeManager
             // Sharp, crystal-clear dark charcoal ink for effortless reading on light glass
             SetBrush(resources, "TextPrimaryBrush", Color.FromRgb(11, 17, 32));
             SetBrush(resources, "TextSecondaryBrush", Color.FromRgb(30, 41, 59));
-            SetBrush(resources, "TextMutedBrush", Color.FromRgb(71, 85, 105));
+            SetBrush(resources, "TextMutedBrush", alpha < 0.36 ? Color.FromRgb(39, 53, 73) : Color.FromRgb(71, 85, 105));
 
             SetBrush(resources, "AccentBrush", Color.FromRgb(15, 110, 106));
             SetBrush(resources, "AccentSoftBrush", Color.FromArgb(34, 15, 110, 106));
@@ -208,24 +208,56 @@ internal static class ThemeManager
         }
     }
 
-    private static void SetBrush(ResourceDictionary resources, string key, Color color)
+    internal static Color Highlight(bool done, byte alpha)
     {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        resources[key] = brush;
+        var color = done
+            ? (IsDark ? Color.FromRgb(121, 215, 164) : Color.FromRgb(40, 131, 87))
+            : (IsDark ? Color.FromRgb(116, 217, 203) : Color.FromRgb(27, 125, 121));
+        color.A = alpha;
+        return color;
     }
 
-    private static void SetGradient(
-        ResourceDictionary resources,
-        string key,
-        Point start,
-        Point end,
+    // Application resource dictionaries freeze Freezables. Keep live instances for
+    // programmatically generated cards, and publish snapshots for XAML DynamicResource.
+    private static readonly System.Collections.Generic.Dictionary<string, Brush> Live = new();
+
+    public static Brush GetBrush(string key) => Live.TryGetValue(key, out var brush)
+        ? brush : (Brush)Application.Current.FindResource(key);
+
+    private static void SetBrush(ResourceDictionary resources, string key, Color color)
+    {
+        if (Live.TryGetValue(key, out var existing) && existing is SolidColorBrush current)
+        {
+            if (current.Color == color) return;
+            current.Color = color;
+        }
+        else Live[key] = new SolidColorBrush(color);
+        var snapshot = new SolidColorBrush(color);
+        snapshot.Freeze();
+        resources[key] = snapshot;
+    }
+
+    private static void SetGradient(ResourceDictionary resources, string key, Point start, Point end,
         params (double Offset, Color Color)[] stops)
     {
-        var brush = new LinearGradientBrush { StartPoint = start, EndPoint = end };
-        foreach (var (offset, color) in stops)
-            brush.GradientStops.Add(new GradientStop(color, offset));
-        brush.Freeze();
-        resources[key] = brush;
+        if (!Live.TryGetValue(key, out var existing) || existing is not LinearGradientBrush brush)
+        {
+            brush = new LinearGradientBrush();
+            Live[key] = brush;
+        }
+        else if (brush.StartPoint == start && brush.EndPoint == end && brush.GradientStops.Count == stops.Length)
+        {
+            bool same = true;
+            for (int i = 0; i < stops.Length; i++)
+                same &= brush.GradientStops[i].Color == stops[i].Color && brush.GradientStops[i].Offset == stops[i].Offset;
+            if (same) return;
+        }
+        brush.StartPoint = start;
+        brush.EndPoint = end;
+        brush.GradientStops.Clear();
+        foreach (var (offset, color) in stops) brush.GradientStops.Add(new GradientStop(color, offset));
+        var snapshot = brush.Clone();
+        snapshot.Freeze();
+        resources[key] = snapshot;
     }
 }

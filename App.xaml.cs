@@ -21,6 +21,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        TaskScheduler.UnobservedTaskException += (_, args) => LogCrash(args.Exception);
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -39,16 +40,11 @@ public partial class App : Application
             return;
         }
 
-        if (e.Args.Any(a => string.Equals(a, "--evolve", StringComparison.OrdinalIgnoreCase)))
-        {
-            RunHeadlessEvolution(e.Args);
-            Shutdown(0);
-            return;
-        }
-
+        bool headless = e.Args.Any(a => string.Equals(a, "--evolve", StringComparison.OrdinalIgnoreCase));
         _mutex = new Mutex(true, MutexName, out var createdNew);
         if (!createdNew)
         {
+            if (headless) { Shutdown(2); return; }
             try
             {
                 using var existingWake = EventWaitHandle.OpenExisting(WakeEventName);
@@ -56,6 +52,14 @@ public partial class App : Application
             }
             catch { }
             Shutdown();
+            return;
+        }
+
+        if (headless)
+        {
+            UserOptions.Current = AtomicJson.Load<AppSettings>(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone", "settings.json")) ?? new();
+            Shutdown(RunHeadlessEvolution(e.Args));
             return;
         }
 
@@ -92,11 +96,7 @@ public partial class App : Application
         sb.AppendLine($"GEMINI_API_KEY configured: {GeminiClient.HasApiKeyConfigured()}");
         sb.AppendLine("\nAgents:");
         foreach (var st in scan.AgentStatuses)
-            sb.AppendLine($"- {st.Name}: detected={st.IsDetected}, total={st.TotalSessions}, recent24h={st.Recent24hSessions}, path={st.DiscoveredPath} ({st.Detail})");
-
-        sb.AppendLine("\nTop 10 recent sessions:");
-        foreach (var s in scan.Sessions.Take(10))
-            sb.AppendLine($"- [{s.Source}] ({s.ProjectName}) {s.Title} | msgs={s.MessageCount} (user={s.UserMessageCount}) | {s.LastActivity.LocalDateTime:yyyy-MM-dd HH:mm} | indexOnly={s.IsIndexOnly}");
+            sb.AppendLine($"- {st.Name}: detected={st.IsDetected}, total={st.TotalSessions}, recent24h={st.Recent24hSessions}");
 
         var outIdx = Array.FindIndex(args, a => string.Equals(a, "--out", StringComparison.OrdinalIgnoreCase));
         if (outIdx >= 0 && outIdx + 1 < args.Length)
@@ -114,25 +114,24 @@ public partial class App : Application
         }
     }
 
-    private static void RunHeadlessEvolution(string[] args)
+    private static int RunHeadlessEvolution(string[] args)
     {
         var dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone");
         Directory.CreateDirectory(dataDir);
-        var memPath = Path.Combine(dataDir, "memory.json");
+        int exit = 0;
         var logPath = Path.Combine(dataDir, "evolve_test.txt");
         var sb = new StringBuilder();
         try
         {
             var sw = Stopwatch.StartNew();
+            var store = new MemoryStore(dataDir);
+            var memory = store.Open();
+            RequestBudget.Folder=store.Folder;
+            if (store.ReadOnly) throw new InvalidDataException(store.Warning);
+            UserOptions.Current = AtomicJson.Load<AppSettings>(Path.Combine(store.Folder,"settings.json")) ?? new();
             var scan = SessionReader.Scan();
-            var memory = new MemoryDocument();
-            if (File.Exists(memPath))
-            {
-                var loaded = System.Text.Json.JsonSerializer.Deserialize<MemoryDocument>(
-                    File.ReadAllText(memPath),
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (loaded is not null && loaded.SchemaVersion >= 3) memory = loaded;
-            }
+            string[] enabled = ["Claude Code","Antigravity","Codex"];
+            CoreMemory.Refresh(memory,EvidenceIndex.Snapshot(enabled));
             var force = args.Any(a => string.Equals(a, "--force", StringComparison.OrdinalIgnoreCase));
             var work = MemoryEngine.AnalyzePendingWork(scan.Sessions, memory, forceReanalyze: force);
             sb.AppendLine($"Scanned {scan.Sessions.Count} sessions in {sw.ElapsedMilliseconds}ms; pending={work.UnsyncedSessionCount} (score={work.ActivityScore:0.0})");
@@ -143,13 +142,14 @@ public partial class App : Application
                 var apiSw = Stopwatch.StartNew();
                 var res = Task.Run(() => GeminiClient.EvolveMemoryAsync(prepared)).GetAwaiter().GetResult();
                 apiSw.Stop();
-                if (force) { memory.Topics.Clear(); memory.SyncedSessions.Clear(); }
+                if (force) return AtomicJson.Save(Path.Combine(store.Folder,"review.json"),res.Patch)?0:1;
+                CoverageLedger.Record(memory,prepared);
+                CoreDigest.Record(memory.Work,prepared.ProcessedItems.SelectMany(i=>i.DeltaMessages).ToArray(),res.Patch.Digests);
                 MemoryEngine.ApplyEvolutionPatch(memory, res.Patch, prepared.ProcessedItems, scan.Sessions, prepared.InputHash, res.ModelUsed);
-                memory.ApiCallsDate = DateTime.Today.ToString("yyyy-MM-dd");
-                memory.ApiCallsToday++;
+                memory.RecordSync(false, DateTime.Today);
                 memory.EstimatedTokensToday += prepared.EstimatedTokens;
                 memory.EstimatedTokensSavedToday += prepared.EstimatedTokensSaved;
-                File.WriteAllText(memPath, System.Text.Json.JsonSerializer.Serialize(memory, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                if (!store.Save(memory)) throw new IOException(AtomicJson.Warning);
                 sb.AppendLine($"SUCCESS via {res.ModelUsed} in {apiSw.ElapsedMilliseconds}ms! Topics={memory.Topics.Count}");
             }
             else
@@ -159,12 +159,14 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
+            exit = 1;
             sb.AppendLine("ERROR: " + GeminiClient.RedactSecrets(ex.ToString()));
         }
         File.WriteAllText(logPath, sb.ToString(), Encoding.UTF8);
+        return exit;
     }
 
-    private static void LogCrash(Exception ex)
+    internal static void LogCrash(Exception ex)
     {
         try
         {

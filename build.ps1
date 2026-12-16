@@ -23,16 +23,14 @@ try {
     foreach ($entry in $overrides.GetEnumerator()) { [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process') }
     Push-Location $root
     try {
-        Get-Process -Name 'WhatHaveIDone' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 350
         dotnet restore '.\WhatHaveIDone.csproj' --configfile '.\NuGet.Config'
         if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed: $LASTEXITCODE" }
-        dotnet build '.\WhatHaveIDone.csproj' -c Release --no-restore -o '.\publish'
-        if ($LASTEXITCODE -ne 0) { throw "dotnet build failed: $LASTEXITCODE" }
+        dotnet publish '.\WhatHaveIDone.csproj' -c Release --no-restore -o '.\release-stage-v4.0.0-rc.6'
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $LASTEXITCODE" }
     }
     finally { Pop-Location }
 }
 finally {
     foreach ($name in $overrides.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
 }
-Write-Host "Built: $(Join-Path $root 'publish\WhatHaveIDone.exe')"
+Write-Host "Built: $(Join-Path $root 'release-stage-v4.0.0-rc.6\WhatHaveIDone.exe')"

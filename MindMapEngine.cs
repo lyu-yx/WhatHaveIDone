@@ -47,51 +47,25 @@ internal sealed class MindMapStore
 
 internal static class MindMapEngine
 {
+    internal sealed record Camera(double Scale, double X, double Y);
+
     private static readonly Color[] BranchColorsDark =
     [
-        Color.FromRgb(94, 234, 212),  // Cyan-Mint
-        Color.FromRgb(56, 189, 248),  // Sky Blue
-        Color.FromRgb(192, 132, 252), // Soft Violet
-        Color.FromRgb(251, 191, 36),  // Warm Amber
-        Color.FromRgb(74, 222, 128)   // Emerald
+        Color.FromRgb(152, 184, 216), Color.FromRgb(150, 198, 175),
+        Color.FromRgb(187, 170, 209), Color.FromRgb(212, 163, 137), Color.FromRgb(125, 196, 196)
     ];
 
     private static readonly Color[] BranchColorsLight =
     [
-        Color.FromRgb(13, 148, 136),
-        Color.FromRgb(2, 132, 199),
-        Color.FromRgb(124, 58, 237),
-        Color.FromRgb(217, 119, 6),
-        Color.FromRgb(22, 163, 74)
+        Color.FromRgb(72, 103, 139), Color.FromRgb(63, 112, 91),
+        Color.FromRgb(111, 87, 141), Color.FromRgb(150, 85, 60), Color.FromRgb(45, 110, 112)
     ];
 
-    public static MindMapStore Load(string dataDir)
-    {
-        try
-        {
-            var path = IOPath.Combine(dataDir, "mindmaps.json");
-            if (File.Exists(path))
-            {
-                var store = JsonSerializer.Deserialize<MindMapStore>(
-                    File.ReadAllText(path),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (store is not null) return store;
-            }
-        }
-        catch { }
-        return new MindMapStore();
-    }
+    public static MindMapStore Load(string dataDir) =>
+        AtomicJson.Load<MindMapStore>(IOPath.Combine(dataDir, "mindmaps.json")) ?? new();
 
-    public static void Save(string dataDir, MindMapStore store)
-    {
-        try
-        {
-            Directory.CreateDirectory(dataDir);
-            var path = IOPath.Combine(dataDir, "mindmaps.json");
-            File.WriteAllText(path, JsonSerializer.Serialize(store, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
-    }
+    public static void Save(string dataDir, MindMapStore store) =>
+        AtomicJson.Save(IOPath.Combine(dataDir, "mindmaps.json"), store);
 
     public static MindMapNode ConvertFromAi(MindMapAiNode ai)
     {
@@ -134,6 +108,16 @@ internal static class MindMapEngine
             Note = memory.CurrentFocus
         };
 
+        foreach(var direction in memory.Work.Directions.Where(d=>!d.Paused).Take(5))
+        {
+            var node=new MindMapNode{Id="dir-"+direction.Id,Label=direction.Name,Note=direction.Goal};
+            foreach(var item in direction.Items.Where(i=>i.State!="已放弃").Take(4))
+                node.Children.Add(new MindMapNode{Id=item.Id,Label=item.Text,Note=item.State,IsChecked=item.State=="已完成"});
+            foreach(var n in memory.Work.Notes.Where(n=>n.DirectionId==direction.Id&&!n.Revoked &&
+                !memory.Work.Notes.Any(x=>x.Replaces==n.Id&&!x.Revoked)).TakeLast(2))
+                node.Children.Add(new MindMapNode{Id=n.Id,Label=n.Kind+" · "+n.Text,Note="依据 "+n.Sources.Length+" 条"});
+            root.Children.Add(node);
+        }
         if (memory.Topics.Count > 0)
         {
             foreach (var t in memory.Topics.OrderByDescending(x => x.LastActivity).Take(5))
@@ -164,13 +148,14 @@ internal static class MindMapEngine
                 root.Children.Add(branch);
             }
         }
+        else if(root.Children.Count>0) return new MindMapSheet{Id=MindMapStore.AutoWorkspaceSheetId,Title="全局脉络",Root=root};
         else if (sessions.Count > 0)
         {
             foreach (var g in sessions.Where(s => !s.IsIndexOnly)
                          .GroupBy(s => !SessionReader.IsNoisyFolderName(s.ProjectName) ? s.ProjectName : s.Source)
                          .Take(4))
             {
-                var branch = new MindMapNode { Label = g.Key };
+                var branch = new MindMapNode { Id = "group-" + g.Key, Label = g.Key };
                 foreach (var s in g.Take(2))
                     branch.Children.Add(new MindMapNode { Label = s.Title });
                 root.Children.Add(branch);
@@ -180,7 +165,7 @@ internal static class MindMapEngine
         {
             root.Children.Add(new MindMapNode
             {
-                Label = "在上方输入任意想法",
+                Id = "empty-auto", Label = "在上方输入任意想法",
                 Children = { new MindMapNode { Label = "回车即可自动拆解为结构化思维导图" } }
             });
         }
@@ -221,15 +206,17 @@ internal static class MindMapEngine
         Action<MindMapNode> onToggleCheck,
         Action<MindMapNode> onToggleFold,
         Action<MindMapNode, MindMapNode> onDeleteNode,
-        bool animateEntrance)
+        bool animateEntrance,
+        Camera? camera,
+        Action<Camera> remember)
     {
         var outerFrame = new Border
         {
-            Background = (Brush)resourceHost.FindResource("CardBgBrush"),
+            Background = ThemeManager.GetBrush("CardBgBrush"),
             BorderBrush = (Brush)resourceHost.FindResource("CardBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(13),
-            Height = Math.Max(390, viewportHeight),
+            Height = Math.Max(270, viewportHeight),
             ClipToBounds = true
         };
 
@@ -265,12 +252,21 @@ internal static class MindMapEngine
         DrawTreeRecursive(drawingCanvas, rootItem, animateEntrance);
 
         // Auto-center vertically inside viewport on initial render
-        double initScale = maxRight > 430 ? Math.Clamp(400.0 / maxRight, 0.76, 1.0) : 1.0;
+        double available = resourceHost.ActualWidth > 0 ? resourceHost.ActualWidth : resourceHost.Width;
+        double initScale = Math.Clamp((double.IsFinite(available) ? available - 80 : 390) / maxRight, 0.56, 1.0);
         scaleTransform.ScaleX = initScale;
         scaleTransform.ScaleY = initScale;
         translateTransform.X = 16;
         translateTransform.Y = Math.Max(14, (outerFrame.Height - totalHeight * initScale) * 0.5);
 
+        if (camera is not null)
+        {
+            scaleTransform.ScaleX = scaleTransform.ScaleY = camera.Scale;
+            translateTransform.X = camera.X;
+            translateTransform.Y = camera.Y;
+        }
+        transformGroup.Changed += (_, _) =>
+            remember(new Camera(scaleTransform.ScaleX, translateTransform.X, translateTransform.Y));
         rootGrid.Children.Add(drawingCanvas);
 
         // 3. Smooth 2D Panning & Ctrl/Wheel Zooming
@@ -307,7 +303,7 @@ internal static class MindMapEngine
 
         var zoomBadgeText = new TextBlock
         {
-            Text = $"{Math.Round(initScale * 100):0}%",
+            Text = $"{Math.Round(scaleTransform.ScaleX * 100):0}%",
             FontSize = 10.5,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(5, 0, 5, 0),
@@ -359,7 +355,7 @@ internal static class MindMapEngine
         // 4. Floating Mini Glass Viewport Controls (Bottom-Right)
         var hud = new Border
         {
-            Background = (Brush)resourceHost.FindResource("ShellBgBrush"),
+            Background = ThemeManager.GetBrush("ShellBgBrush"),
             BorderBrush = (Brush)resourceHost.FindResource("DividerBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8.5),
@@ -398,7 +394,7 @@ internal static class MindMapEngine
         {
             Text = isReadOnlyAutoSheet ? "拖拽平移 · 滚轮缩放 · 编辑节点将自动保存为新导图" : "拖拽空白平移 · 双击文字编辑 · 悬停节点可新增或 AI 发散",
             FontSize = 10.2,
-            Foreground = (Brush)resourceHost.FindResource("TextMutedBrush"),
+            Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             Margin = new Thickness(12, 8, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -446,7 +442,13 @@ internal static class MindMapEngine
         double maxCardW = depth == 0 ? 185 : depth == 1 ? 195 : 225;
         visual.Measure(new Size(maxCardW, double.PositiveInfinity));
         var desired = visual.DesiredSize;
-        if (desired.Width < 70) desired = new Size(Math.Max(84, desired.Width), Math.Max(32, desired.Height));
+        if (desired.Width < 70)
+        {
+            visual.MinWidth = 84;
+            visual.MinHeight = 32;
+            visual.Measure(new Size(maxCardW, double.PositiveInfinity));
+            desired = visual.DesiredSize;
+        }
 
         var item = new LayoutItem
         {
@@ -500,10 +502,10 @@ internal static class MindMapEngine
             Padding = depth == 0 ? new Thickness(12, 8.5, 11, 8.5) : new Thickness(9.5, 6.5, 8.5, 6.5),
             BorderThickness = new Thickness(depth == 0 ? 1.3 : 1.0),
             Background = depth == 0
-                ? (Brush)host.FindResource("FocusCardBgBrush")
+                ? ThemeManager.GetBrush("FocusCardBgBrush")
                 : depth == 1
                     ? softBgBrush
-                    : (Brush)host.FindResource("ShellBgBrush"),
+                    : ThemeManager.GetBrush("ShellBgBrush"),
             BorderBrush = depth == 0
                 ? (Brush)host.FindResource("FocusCardBorderBrush")
                 : softBorderBrush,
@@ -561,7 +563,7 @@ internal static class MindMapEngine
             FontSize = depth == 0 ? 13.2 : depth == 1 ? 12.3 : 11.8,
             LineHeight = 17.5,
             FontWeight = depth <= 1 ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = (Brush)host.FindResource(node.IsChecked ? "TextMutedBrush" : "TextPrimaryBrush"),
+            Foreground = ThemeManager.GetBrush(node.IsChecked ? "TextMutedBrush" : "TextPrimaryBrush"),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = string.IsNullOrWhiteSpace(node.Note) ? "双击修改文字" : $"{node.Note}\n\n双击修改文字"
@@ -676,8 +678,7 @@ internal static class MindMapEngine
         var actionBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(0, 5, 0, 0),
-            Visibility = Visibility.Collapsed
+            Margin = new Thickness(4, 2, 0, 2)
         };
 
         actionBar.Children.Add(MakeNodeMicroButton(host, "+ 分支", "添加子思路", () => onAddChild(node)));
@@ -695,12 +696,47 @@ internal static class MindMapEngine
             actionBar.Children.Add(MakeNodeMicroButton(host, "×", "删除该分支", () => onDeleteNode(parent, node)));
         }
 
-        outerStack.Children.Add(actionBar);
-
-        card.MouseEnter += (_, _) => actionBar.Visibility = Visibility.Visible;
-        card.MouseLeave += (_, _) => actionBar.Visibility = Visibility.Collapsed;
-
-        card.Child = outerStack;
+        // A canvas leaves the node's measured size unchanged. Keep the toolbar
+        // touching the card so moving the pointer to an action preserves hover.
+        var overlay = new Canvas();
+        var toolbar = new Border
+        {
+            Child = actionBar, Visibility = Visibility.Collapsed,
+            Background = (Brush)host.FindResource("DialogBgBrush"),
+            BorderBrush = softBorderBrush, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6)
+        };
+        overlay.Children.Add(toolbar);
+        var content = new Grid();
+        content.Children.Add(outerStack);
+        content.Children.Add(overlay);
+        card.Child = content;
+        card.MouseEnter += (_, _) =>
+        {
+            toolbar.Visibility = Visibility.Visible;
+            toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetBottom(toolbar, overlay.ActualHeight + card.Padding.Top - 1);
+            double left = -card.Padding.Left;
+            if (card.Parent is Canvas canvas && canvas.Parent is Grid viewport)
+            {
+                var origin = card.TranslatePoint(new Point(), viewport);
+                double scale = Math.Max(.1, card.TranslatePoint(new Point(1, 0), viewport).X - origin.X);
+                left += Math.Max(-origin.X / scale, Math.Min(0, (viewport.ActualWidth - origin.X) / scale - toolbar.DesiredSize.Width));
+                if (origin.Y < toolbar.DesiredSize.Height * scale)
+                {
+                    Canvas.SetBottom(toolbar, double.NaN);
+                    Canvas.SetTop(toolbar, overlay.ActualHeight + card.Padding.Bottom - 1);
+                }
+                else Canvas.SetTop(toolbar, double.NaN);
+            }
+            Canvas.SetLeft(toolbar, left);
+            Panel.SetZIndex(card, 10);
+        };
+        card.MouseLeave += (_, _) =>
+        {
+            toolbar.Visibility = Visibility.Collapsed;
+            Panel.SetZIndex(card, 0);
+        };
         return card;
     }
 
@@ -708,7 +744,7 @@ internal static class MindMapEngine
     {
         var b = new Border
         {
-            Background = (Brush)host.FindResource("SurfaceSubtleBrush"),
+            Background = ThemeManager.GetBrush("SurfaceSubtleBrush"),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(5, 1.5, 5, 1.5),
             Margin = new Thickness(0, 0, 4, 0),
@@ -723,7 +759,7 @@ internal static class MindMapEngine
             Foreground = (Brush)host.FindResource(text.StartsWith('✦') ? "AccentBrush" : "TextSecondaryBrush")
         };
         b.MouseEnter += (_, _) => b.Background = (Brush)host.FindResource("SurfaceHoverBrush");
-        b.MouseLeave += (_, _) => b.Background = (Brush)host.FindResource("SurfaceSubtleBrush");
+        b.MouseLeave += (_, _) => b.Background = ThemeManager.GetBrush("SurfaceSubtleBrush");
         b.MouseLeftButtonUp += (_, e) =>
         {
             onClick();
@@ -740,7 +776,7 @@ internal static class MindMapEngine
             return item.SubtreeHeight;
         }
 
-        double gap = item.Depth == 0 ? 18.0 : 10.0;
+        double gap = item.Depth == 0 ? 33.0 : 28.0;
         double childrenTotal = 0;
         for (int i = 0; i < item.Children.Count; i++)
         {
@@ -759,10 +795,10 @@ internal static class MindMapEngine
 
         if (item.Children.Count == 0) return;
 
-        double gap = item.Depth == 0 ? 18.0 : 10.0;
+        double gap = item.Depth == 0 ? 33.0 : 28.0;
         double childrenBlockHeight = item.Children.Sum(c => c.SubtreeHeight) + gap * (item.Children.Count - 1);
         double curY = topY + (item.SubtreeHeight - childrenBlockHeight) * 0.5;
-        double childX = x + item.MeasuredSize.Width + (item.Depth == 0 ? 40.0 : 34.0);
+        double childX = x + item.MeasuredSize.Width + (item.Depth == 0 ? 32.0 : 27.0);
 
         foreach (var child in item.Children)
         {

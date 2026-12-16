@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace WhatHaveIDone;
 
-internal sealed record SessionMessage(string Role, string Text, DateTimeOffset When);
+internal sealed record SessionMessage(string Role, string Text, DateTimeOffset When,string? EvidenceId=null);
 
 internal sealed record SessionRecord(
     string Id,
@@ -83,6 +83,8 @@ internal sealed class TopicThread
 
 internal sealed class PriorityStepLink
 {
+    public bool UserSelected { get; set; }
+    public string Category { get; set; } = "";
     public string TopicId { get; set; } = "";
     public string Text { get; set; } = "";
     public string BoundGoalText { get; set; } = "";
@@ -91,12 +93,15 @@ internal sealed class PriorityStepLink
 
 internal sealed class MemoryDocument
 {
+    public Workspace Work { get; set; } = new();
     public int SchemaVersion { get; set; } = 4;
     public string CurrentFocus { get; set; } = "";
     public string HourlySummary { get; set; } = "";
     public string DailySummary { get; set; } = "";
     public List<TopicThread> Topics { get; set; } = new();
     public List<TopicThread> ArchivedTopics { get; set; } = new();
+    public List<PriorityStepLink> PreviousPriorities { get; set; } = [];
+    public HashSet<string> ImportedTodos { get; set; } = [];
     public List<PriorityStepLink> PriorityLinks { get; set; } = new();
     public List<string> PriorityNextSteps { get; set; } = new();
     public List<string> CompletedPrioritySteps { get; set; } = new();
@@ -112,6 +117,29 @@ internal sealed class MemoryDocument
     public DateTimeOffset LastCloudUpdate { get; set; } = DateTimeOffset.MinValue;
     public string ApiCallsDate { get; set; } = "";
     public int ApiCallsToday { get; set; }
+    public int? AutoSyncsToday { get; set; }
+    public int ManualSyncsToday { get; set; }
+
+    internal void RefreshUsage(DateTime date)
+    {
+        string day = date.ToString("yyyy-MM-dd");
+        if (ApiCallsDate != day)
+        {
+            ApiCallsDate = day;
+            ApiCallsToday = ManualSyncsToday = EstimatedTokensToday = EstimatedTokensSavedToday = 0;
+            AutoSyncsToday = 0;
+        }
+        // The old format only stored a total. Do not unexpectedly reopen a full budget.
+        AutoSyncsToday ??= ApiCallsToday;
+    }
+
+    internal void RecordSync(bool automatic, DateTime date)
+    {
+        RefreshUsage(date);
+        ApiCallsToday++;
+        if (automatic) AutoSyncsToday++;
+        else ManualSyncsToday++;
+    }
     public int EstimatedTokensToday { get; set; }
     public int EstimatedTokensSavedToday { get; set; }
 }
@@ -127,6 +155,8 @@ internal sealed class PriorityStepPatchItem
 /// </summary>
 internal sealed class MemoryEvolutionPatch
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public System.Text.Json.JsonElement Digests {get;set;}
     public string CurrentFocus { get; set; } = "";
     public string HourlySummary { get; set; } = "";
     public string DailySummary { get; set; } = "";
@@ -159,6 +189,9 @@ internal sealed class TopicMerge
 
 internal sealed class AppSettings
 {
+    public string[] NoisyFolders { get; set; } = [];
+    public string CageProfileDirectory { get; set; } = "";
+    public string CategoryHint { get; set; } = "";
     public bool AutoEvolve { get; set; } = true;
     public bool ConfirmBeforeManualSync { get; set; } = false;
     public bool EnableClaude { get; set; } = true;
@@ -178,5 +211,22 @@ internal sealed class AppSettings
     public int? SavedPhysicalTop { get; set; }
     public bool AutoHideWhenDocked { get; set; } = true;
     public string CollapsedStyle { get; set; } = "Hidden"; // Hidden | Hairline
+    public int AutoSyncIntervalMinutes { get; set; } = 10;
+    public bool EnableAutoDream { get; set; }
+    public int BackgroundEstimatedTokenBudget { get; set; }
+    public decimal MemoryMonthlyUsd {get;set;} = 8m;
     public int DailyCallLimit { get; set; } = 80;
+}
+
+internal static class SyncPolicy
+{
+    public static bool Allows(bool automatic, AppSettings settings, MemoryDocument memory,
+        DateTimeOffset now, DateTimeOffset lastAttempt)
+    {
+        memory.RefreshUsage(now.LocalDateTime);
+        if (!automatic) return true;
+        if (!settings.AutoEvolve || memory.AutoSyncsToday >= settings.DailyCallLimit) return false;
+        var latest = memory.LastCloudUpdate > lastAttempt ? memory.LastCloudUpdate : lastAttempt;
+        return now - latest >= TimeSpan.FromMinutes(Math.Clamp(settings.AutoSyncIntervalMinutes, 1, 1440));
+    }
 }
