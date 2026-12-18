@@ -2,12 +2,16 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Security.Cryptography;
 
 namespace WhatHaveIDone;
 
 internal sealed class MemoryStore(string root)
 {
+    internal const string StoreMutexName = "Local\\WhatHaveIDone.MemoryStore.v5";
+    internal const string MemoryChangedEventName = "Local\\WhatHaveIDone.MemoryChanged.v5";
+
     internal string Folder => Path.Combine(root,"MemoryV5");
     private string Pointer => Path.Combine(Folder,"current.json");
     private string Generations => Path.Combine(Folder,"generations");
@@ -15,6 +19,61 @@ internal sealed class MemoryStore(string root)
     private long version;
     public bool ReadOnly { get; private set; }
     public string? Warning { get; private set; }
+
+    private static T WithCrossProcessLock<T>(Func<T> action)
+    {
+        using var mutex = new Mutex(false, StoreMutexName);
+        bool acquired = false;
+        try
+        {
+            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(4)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            return action();
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+        }
+    }
+
+    public static void NotifyExternalChange()
+    {
+        try
+        {
+            using var ev = EventWaitHandle.OpenExisting(MemoryChangedEventName);
+            ev.Set();
+        }
+        catch { }
+    }
+
+    public bool HasExternalChange() => (Read<Manifest>(Pointer)?.Version ?? 0) != version;
+
+    public MemoryDocument? ReloadLatest() => WithCrossProcessLock(() =>
+    {
+        if (!File.Exists(Pointer)) return null;
+        try
+        {
+            var m = JsonSerializer.Deserialize<Manifest>(File.ReadAllBytes(Pointer));
+            if (m is null || m.File != Path.GetFileName(m.File)) return null;
+            var bytes = File.ReadAllBytes(Path.Combine(Generations, m.File));
+            if (Convert.ToHexString(SHA256.HashData(bytes)) != m.Hash) return null;
+            var loaded = JsonSerializer.Deserialize<MemoryDocument>(bytes);
+            if (loaded is null || loaded.SchemaVersion != 5) return null;
+            LegacyImporter.Validate(loaded);
+            var excluded = Read<string[]>(Path.Combine(Folder, "excluded.json")) ?? [];
+            loaded.Work.Forgotten.UnionWith(excluded);
+            loaded.Work.Notes.RemoveAll(n => n.Sources.Any(loaded.Work.Forgotten.Contains));
+            loaded.Work.Pending.RemoveAll(n => n.Sources.Any(loaded.Work.Forgotten.Contains));
+            version = m.Version;
+            ReadOnly = false;
+            Warning = null;
+            return loaded;
+        }
+        catch { return null; }
+    });
 
     private static T? Read<T>(string path) where T:class
     {
@@ -35,7 +94,7 @@ internal sealed class MemoryStore(string root)
         if(found) throw new InvalidDataException("主文件和备份无法解析");
         return null;
     }
-    public MemoryDocument Open()
+    public MemoryDocument Open() => WithCrossProcessLock(() =>
     {
         try
         {
@@ -84,7 +143,7 @@ internal sealed class MemoryStore(string root)
                 Topics=old.Topics.Select(t=>t.TopicId), Archived=old.ArchivedTopics.Select(t=>t.TopicId),
                 Priority=old.PriorityLinks.Count,Sessions=old.SyncedSessions.Count,
                 Overrides=old.ManualCategoryOverrides.Count,old.ApiCallsToday
-            }) || !Save(old)) throw new IOException();
+            }) || !SaveUnlocked(old)) throw new IOException();
             File.WriteAllText(Path.Combine(Folder,"initialized"),"5");
             return old;
         }
@@ -94,7 +153,7 @@ internal sealed class MemoryStore(string root)
             Warning="无法安全加载记忆，已停止写入。请检查数据与备份。"+e.GetType().Name;
             return new();
         }
-    }
+    });
     private void Copy<T>(string file) where T:class
     {
         var value=Read<T>(Path.Combine(root,file));
@@ -102,7 +161,9 @@ internal sealed class MemoryStore(string root)
     }
     public static MemoryDocument Clone(MemoryDocument m) =>
         JsonSerializer.Deserialize<MemoryDocument>(JsonSerializer.SerializeToUtf8Bytes(m))!;
-    public bool Save(MemoryDocument m)
+    public bool Save(MemoryDocument m) => WithCrossProcessLock(() => SaveUnlocked(m));
+
+    private bool SaveUnlocked(MemoryDocument m)
     {
         if(ReadOnly) return false;
         try

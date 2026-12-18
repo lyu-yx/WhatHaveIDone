@@ -16,6 +16,7 @@ public partial class App : Application
 
     private Mutex? _mutex;
     private EventWaitHandle? _wakeEvent;
+    private EventWaitHandle? _memoryChangedEvent;
     private MainWindow? _mainWindow;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -32,6 +33,27 @@ public partial class App : Application
         {
             if (args.ExceptionObject is Exception ex) LogCrash(ex);
         };
+
+        // Native local stdio MCP Server mode: runs cleanly without creating any WPF window or touching GUI mutex
+        if (e.Args.Any(a => string.Equals(a, "--mcp", StringComparison.OrdinalIgnoreCase)))
+        {
+            var dataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WhatHaveIDone");
+            var idx = Array.FindIndex(e.Args, a => string.Equals(a, "--data-dir", StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0 && idx + 1 < e.Args.Length && !string.IsNullOrWhiteSpace(e.Args[idx + 1]))
+                dataDir = e.Args[idx + 1];
+            Shutdown(McpServer.RunStdio(dataDir));
+            return;
+        }
+
+        if (e.Args.Any(a => string.Equals(a, "--install-mcp", StringComparison.OrdinalIgnoreCase)))
+        {
+            var report = McpInstaller.InstallAll();
+            try { Console.WriteLine(report.Summary); } catch { }
+            Shutdown(report.ClaudeUpdated || report.CodexUpdated || report.AntigravityUpdated ? 0 : 1);
+            return;
+        }
 
         if (e.Args.Any(a => string.Equals(a, "--diag", StringComparison.OrdinalIgnoreCase)))
         {
@@ -77,6 +99,21 @@ public partial class App : Application
         })
         { IsBackground = true, Name = "WhatHaveIDone.WakeListener" };
         wakeThread.Start();
+
+        _memoryChangedEvent = new EventWaitHandle(false, EventResetMode.AutoReset, MemoryStore.MemoryChangedEventName);
+        var memThread = new Thread(() =>
+        {
+            try
+            {
+                while (_memoryChangedEvent.WaitOne())
+                {
+                    Dispatcher.BeginInvoke(() => _mainWindow?.ReloadFromExternalChange());
+                }
+            }
+            catch { }
+        })
+        { IsBackground = true, Name = "WhatHaveIDone.MemoryChangeListener" };
+        memThread.Start();
 
         _mainWindow = new MainWindow();
         MainWindow = _mainWindow;
@@ -181,6 +218,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { _wakeEvent?.Dispose(); } catch { }
+        try { _memoryChangedEvent?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }
         try { _mutex?.Dispose(); } catch { }
         base.OnExit(e);

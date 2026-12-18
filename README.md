@@ -59,6 +59,7 @@
 | **四分类低饱和莫兰迪视图** | 自动归类为 **日常工作 / 前沿探索 / 工程开发 / 个人生活**，支持顶部一键筛选及点击胶囊手动改类；提供 **归档** 与 **已归档找回 / 恢复** 完整闭环。 |
 | **双向联动勾选与动画** | 从话题选入的待办可联动勾选，直接添加及合并的待办独立保存。 |
 | **多屏贴边与自适应毛玻璃** | 原生 Win11 Acrylic 毛玻璃，支持 **10%–100%** 通透度、**自动 / 深色 / 浅色** 高对比配色、`PerMonitorV2` 多显示器无缝磁吸贴边、移开完全隐藏（无任务栏占位）与 `Ctrl+Alt+D` 全局跨屏唤出。 |
+| **内置本地 MCP 双向记忆中枢** | 内置零依赖标准 `stdio` MCP Server（`WhatHaveIDone.exe --mcp`），支持 **Claude Code / Codex / Antigravity** 一键接入：反向查询当前主线、跨 Agent 项目交接简报与全文检索历史会话，并支持 **Agent 完成后主动回写勾选 / 新增 / 退回待办**（悬浮窗毫秒级热刷新）。 |
 | **内置思路导图页** | 支持将当前主线自动映射为可交互贝塞尔思维导图，或输入零散想法让 Gemini 一键拆解发散。 |
 
 ---
@@ -116,6 +117,17 @@ cd WhatHaveIDone
 ~~~powershell
 dotnet run --project tests/Regression.csproj -c Release
 ~~~
+
+## 本地 MCP 双向记忆中枢（无需额外服务器）
+
+`WhatHaveIDone.exe --mcp` 内置标准本地 `stdio` MCP Server（JSON-RPC 2.0，零外部依赖、不开端口、100% 本地运行），支持 **Claude Code、Codex、Antigravity** 直接反向查询记忆并主动回写勾选待办：
+
+- **一键接入**：在桌面浮窗右上角「设置」中点击 **「一键接入 MCP」**，或执行 `.\WhatHaveIDone.exe --install-mcp`，自动将 `whathaveidone` 写入本机 Claude Code（`~/.claude.json`）、Codex（`~/.codex/config.toml`）与 Antigravity（`~/.gemini/antigravity/mcp_config.json`），保留你原有全部配置。
+- **内置 8 个工具**：
+  - **只读回忆（自动密钥脱敏）**：`get_current_focus`、`list_topics`、`get_project_briefing`、`search_memory`、`get_session_transcript`
+  - **双向回写（跨进程锁 + 浮窗实时热刷新）**：`complete_todo`、`reopen_todo`、`add_todo`
+
+---
 
 ## 快捷键与使用技巧
 

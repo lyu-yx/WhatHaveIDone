@@ -138,6 +138,21 @@ public partial class MainWindow
     {
         if (!_store.ReadOnly) AtomicJson.Save(SettingsPath,_settings);
     }
+    internal void ReloadFromExternalChange()
+    {
+        if (_isExiting) return;
+        var latest = _store.ReloadLatest();
+        if (latest is null) return;
+        MemoryEngine.PrepareLoadedMemory(latest);
+        _memory = latest;
+        _pendingWork = MemoryEngine.AnalyzePendingWork(_sessions, _memory);
+        FooterStatusText.Text = $"已同步 Agent MCP 变更 · {DateTime.Now:HH:mm}";
+        _statusUntil = DateTimeOffset.Now.AddSeconds(20);
+        UpdateFooterBadges();
+        UpdateAgentChips();
+        RenderCurrentTab(animateFade: false);
+    }
+
     private bool SaveMemory()
     {
         if (_store.Save(_memory)) return true;

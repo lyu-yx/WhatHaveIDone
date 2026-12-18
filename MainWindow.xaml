@@ -413,6 +413,7 @@
                                    Margin="0,0,0,8" />
 
                         <WrapPanel>
+                            <Button Content="一键接入 MCP" ToolTip="自动将本地 WhatHaveIDone MCP 服务写入 Claude Code、Codex 与 Antigravity 配置" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,6,4" Click="InstallMcpButton_Click" />
                             <Button Content="重新扫描会话" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,6,4" Click="RescanButton_Click" />
                             <Button Content="打开数据目录" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,6,4" Click="OpenDataDir_Click" />
                         </WrapPanel>

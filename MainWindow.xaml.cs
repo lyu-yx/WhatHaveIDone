@@ -769,6 +769,13 @@ public partial class MainWindow : Window
     private async void SyncButton_Click(object sender, RoutedEventArgs e) =>
         await RunUnifiedSyncAsync(automatic: false);
 
+    private void InstallMcpButton_Click(object sender, RoutedEventArgs e)
+    {
+        var report = McpInstaller.InstallAll();
+        FooterStatusText.Text = report.Summary;
+        _statusUntil = DateTimeOffset.Now.AddSeconds(25);
+    }
+
     private void RescanButton_Click(object sender, RoutedEventArgs e)
     {
         FooterStatusText.Text = "正在扫描本机与 Cage 会话…";

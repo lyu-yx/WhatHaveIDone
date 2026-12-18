@@ -57,6 +57,7 @@ internal static class Program
             Cage();
             V4.CheckAll(dir.FullName,Check);
             ModelTests.Run(dir.FullName,Check);
+            McpTests.Run(dir.FullName,Check);
             Layout(dir.FullName);
             Storage(dir.FullName);
             Console.WriteLine($"All {count} checks passed.");
