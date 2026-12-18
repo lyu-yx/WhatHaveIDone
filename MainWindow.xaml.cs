@@ -112,6 +112,8 @@ public partial class MainWindow : Window
     private double _slideToOpacity = 1.0;
     private DateTime _slideStartTime;
     private Action? _onSlideCompleted;
+    private int _slideGeneration;
+    private bool _needsRenderOnExpand;
 
     public MainWindow() : this(null) { }
 
@@ -199,6 +201,11 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WindowBackdropHelper.WM_GETMINMAXINFO && _isDockCollapsed && !IsCompletelyHiddenStyle)
+        {
+            WindowBackdropHelper.AllowNarrowMinTrackWidth(lParam, minWidthPx: 2);
+            return IntPtr.Zero;
+        }
         if (msg == WindowBackdropHelper.WM_HOTKEY && wParam.ToInt32() == WindowBackdropHelper.HOTKEY_ID_TOGGLE)
         {
             handled = true;
@@ -339,7 +346,22 @@ public partial class MainWindow : Window
 
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (!_isLoaded || _isDockCollapsed || _slideAnimTimer.IsEnabled) return;
+        if (!_isLoaded || _slideAnimTimer.IsEnabled) return;
+        if (_isDockCollapsed)
+        {
+            // Guard: prevent WPF layout passes or background sync from re-expanding a hairline-collapsed window into a blank full-width panel
+            if (!IsCompletelyHiddenStyle && ActualWidth > 28)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isDockCollapsed && !IsCompletelyHiddenStyle && !_slideAnimTimer.IsEnabled && ActualWidth > 28)
+                        EnforceHairlineCollapsedBounds();
+                });
+            }
+            return;
+        }
+        if (ExpandedMainGrid.Visibility != Visibility.Visible)
+            RestoreExpandedShellVisuals();
         UpdateHeaderLayout();
         if (ActualWidth >= 386)
             _expandedWidthDip = ActualWidth;
@@ -507,6 +529,13 @@ public partial class MainWindow : Window
     private void RenderCurrentTab(bool animateFade = true)
     {
         if (!_isLoaded) return;
+        if (_isDockCollapsed)
+        {
+            // Never trigger heavy WPF layout / opacity animations while collapsed — render freshly when expanded!
+            _needsRenderOnExpand = true;
+            return;
+        }
+        _needsRenderOnExpand = false;
         ContentHost.Children.Clear();
 
         if (TabFocus.IsChecked == true)

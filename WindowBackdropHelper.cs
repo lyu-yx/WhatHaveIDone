@@ -58,6 +58,7 @@ internal static class WindowBackdropHelper
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const int MDT_EFFECTIVE_DPI = 0;
 
+    public const int WM_GETMINMAXINFO = 0x0024;
     public const int WM_HOTKEY = 0x0312;
     public const int HOTKEY_ID_TOGGLE = 0xFD01;
     private const uint MOD_ALT = 0x0001;
@@ -115,6 +116,28 @@ internal static class WindowBackdropHelper
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    public static void AllowNarrowMinTrackWidth(IntPtr lParam, int minWidthPx = 2)
+    {
+        if (lParam == IntPtr.Zero) return;
+        try
+        {
+            var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            mmi.ptMinTrackSize.X = Math.Max(1, minWidthPx);
+            Marshal.StructureToPtr(mmi, lParam, fDeleteOld: false);
+        }
+        catch { }
     }
 
     [StructLayout(LayoutKind.Sequential)]

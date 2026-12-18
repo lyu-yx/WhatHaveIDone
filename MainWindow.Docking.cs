@@ -42,9 +42,15 @@ public partial class MainWindow
             return;
 
         _slideAnimTimer.Stop();
+        _slideGeneration++;
         WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
         _shellSlideTransform.X = 0;
         RootShell.Opacity = 1.0;
+        if (_isDockCollapsed || ExpandedMainGrid.Visibility != Visibility.Visible)
+        {
+            _isDockCollapsed = false;
+            RestoreExpandedShellVisuals();
+        }
 
         if (!WindowBackdropHelper.TryGetCursorPhysical(out var curPx)
             || !WindowBackdropHelper.TryGetWindowRectPhysical(this, out var rectPx))
@@ -230,6 +236,7 @@ public partial class MainWindow
     private void SnapToEdge(string side, string? monitorDevice, bool collapseImmediately, bool animate)
     {
         _slideAnimTimer.Stop();
+        _slideGeneration++;
         var mon = WindowBackdropHelper.GetMonitorForWindowPhysical(this, monitorDevice);
         _settings.DockedMonitorDevice = mon.DeviceName;
         var wa = mon.WorkAreaPx;
@@ -271,9 +278,10 @@ public partial class MainWindow
     private void ExpandDockedSidebar(bool animate = true)
     {
         if (_settings.DockSide is not ("Left" or "Right")) return;
-        if (!_isDockCollapsed && !_slideAnimTimer.IsEnabled) return;
+        if (!_isDockCollapsed && !_slideAnimTimer.IsEnabled && ExpandedMainGrid.Visibility == Visibility.Visible) return;
 
         _slideAnimTimer.Stop();
+        int gen = ++_slideGeneration;
         _mouseOutsideSince = null;
         _mouseHoverEdgeSince = null;
 
@@ -293,9 +301,14 @@ public partial class MainWindow
 
         void OnExpanded()
         {
+            if (gen != _slideGeneration || _isDockCollapsed) return;
             _shellSlideTransform.X = 0;
             RootShell.Opacity = 1.0;
+            if (ExpandedMainGrid.Visibility != Visibility.Visible)
+                RestoreExpandedShellVisuals();
             if (_settings.ThemeMode == "Auto") ApplyAdaptiveTheme(false);
+            if (_needsRenderOnExpand)
+                RenderCurrentTab(animateFade: false);
             TryPlayQueuedEvolutionAnimation();
         }
 
@@ -336,6 +349,7 @@ public partial class MainWindow
         if (_isDockCollapsed && !_slideAnimTimer.IsEnabled) return;
 
         _slideAnimTimer.Stop();
+        int gen = ++_slideGeneration;
         _mouseOutsideSince = null;
         _mouseHoverEdgeSince = null;
         Keyboard.ClearFocus();
@@ -358,6 +372,7 @@ public partial class MainWindow
 
         void FinalizeCollapsed()
         {
+            if (gen != _slideGeneration || !_isDockCollapsed) return;
             _shellSlideTransform.X = 0;
             ExpandedMainGrid.Visibility = Visibility.Collapsed;
             MainWindowChrome.ResizeBorderThickness = new Thickness(0);
@@ -374,14 +389,7 @@ public partial class MainWindow
             }
             else
             {
-                WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
-                RootShell.Opacity = 1.0;
-                RootShell.IsHitTestVisible = true;
-                CollapsedHairlineStrip.HorizontalAlignment = HorizontalAlignment.Stretch;
-                CollapsedHairlineStrip.Visibility = Visibility.Visible;
-                MinWidth = HairlineVisibleDip;
-                int stripX = _settings.DockSide == "Right" ? wa.Right - hairlinePx : wa.Left;
-                WindowBackdropHelper.SetWindowBoundsPhysical(this, stripX, topPx, hairlinePx, hPx);
+                EnforceHairlineCollapsedBounds(mon, topPx, hPx);
             }
         }
 
@@ -405,11 +413,54 @@ public partial class MainWindow
         }
     }
 
+    private void EnforceHairlineCollapsedBounds(PhysicalMonitorInfo? monOverride = null, int? topOverridePx = null, int? heightOverridePx = null)
+    {
+        var mon = monOverride ?? WindowBackdropHelper.GetMonitorForWindowPhysical(this, _settings.DockedMonitorDevice);
+        var wa = mon.WorkAreaPx;
+        var (_, defaultHPx) = GetTargetExpandedSizePx(mon);
+        int hPx = heightOverridePx ?? defaultHPx;
+        int topPx;
+        if (topOverridePx.HasValue)
+            topPx = topOverridePx.Value;
+        else
+        {
+            WindowBackdropHelper.TryGetWindowRectPhysical(this, out var curRect);
+            topPx = Math.Clamp(curRect.Top, wa.Top + 10, Math.Max(wa.Top + 10, wa.Bottom - hPx - 10));
+        }
+
+        int hairlinePx = Math.Max(4, (int)Math.Round(HairlineVisibleDip * mon.Scale));
+        int stripX = _settings.DockSide == "Right" ? wa.Right - hairlinePx : wa.Left;
+
+        WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
+        RootShell.Opacity = 1.0;
+        RootShell.IsHitTestVisible = true;
+        RootShell.BorderThickness = new Thickness(0);
+        RootShell.CornerRadius = new CornerRadius(2);
+        CollapsedHairlineStrip.HorizontalAlignment = _settings.DockSide == "Right"
+            ? HorizontalAlignment.Right
+            : HorizontalAlignment.Left;
+        CollapsedHairlineStrip.Visibility = Visibility.Visible;
+        ExpandedMainGrid.Visibility = Visibility.Collapsed;
+        MainWindowChrome.ResizeBorderThickness = new Thickness(0);
+        ResizeMode = ResizeMode.NoResize;
+        MinWidth = HairlineVisibleDip;
+        Width = HairlineVisibleDip;
+        WindowBackdropHelper.SetWindowBoundsPhysical(this, stripX, topPx, hairlinePx, hPx);
+    }
+
     private void RestoreExpandedShellVisuals()
     {
+        ResizeMode = ResizeMode.CanResize;
         MinWidth = 386;
         if (Math.Abs(Width - _expandedWidthDip) > 2) Width = _expandedWidthDip;
         if (Math.Abs(Height - _expandedHeightDip) > 2) Height = _expandedHeightDip;
+        RootShell.BorderThickness = new Thickness(1.1);
+        RootShell.CornerRadius = _settings.DockSide switch
+        {
+            "Right" => new CornerRadius(14, 0, 0, 14),
+            "Left" => new CornerRadius(0, 14, 14, 0),
+            _ => new CornerRadius(14)
+        };
         RootShell.IsHitTestVisible = true;
         CollapsedHairlineStrip.Visibility = Visibility.Collapsed;
         ExpandedMainGrid.Visibility = Visibility.Visible;
