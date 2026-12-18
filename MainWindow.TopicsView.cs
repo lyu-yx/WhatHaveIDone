@@ -26,7 +26,6 @@ public partial class MainWindow
     private int _shownTopics=16;
     private void RenderTopicsView(Dictionary<string, TopicCardAnimPlan>? animPlans)
     {
-        DirectionBar();
         if (_memory.Topics.Count == 0 && _memory.ArchivedTopics.Count == 0)
         {
             ContentHost.Children.Add(MakePriorityStepsCard());

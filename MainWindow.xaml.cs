@@ -549,6 +549,7 @@ public partial class MainWindow : Window
             }
             RenderTopicsView(animPlans: null);
         }
+        else if (TabCoreMemory.IsChecked == true) RenderCoreMemoryView();
         else if (TabMindMap.IsChecked == true) RenderMindMapView();
         else if (TabTimeline.IsChecked == true) RenderTimelineView();
         else RenderSessionsView();
