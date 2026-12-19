@@ -588,50 +588,44 @@ internal static class WindowBackdropHelper
             int left = r.Left, top = r.Top, right = r.Right, bottom = r.Bottom;
             if (right <= left || bottom <= top) return -1;
 
-            // Constrain luminance sampling to the owning monitor so adjacent monitor's wallpaper doesn't skew contrast!
+            // Constrain sampling strictly inside the owning monitor (works reliably on negative/secondary monitor coords!)
             var mon = GetMonitorForWindowPhysical(window);
             var mb = mon.BoundsPx;
 
-            int midX = (left + right) / 2;
-            int midY = (top + bottom) / 2;
+            // Pick a 36x220 strip immediately outside the sidebar's inner edge (left side if docked right, right side if docked left)
+            const int sampleW = 36;
+            const int sampleH = 220;
+            int spaceLeft = left - mb.Left;
+            int spaceRight = mb.Right - right;
 
-            var points = new (int X, int Y)[]
-            {
-                (left - 14, midY),
-                (left - 80, midY),
-                (left - 18, top + 60),
-                (left - 18, bottom - 60),
-                (right + 14, midY),
-                (right + 80, midY),
-                (right + 18, top + 60),
-                (midX, top - 14),
-                (midX, bottom + 14)
-            };
+            int sx;
+            if (spaceLeft >= sampleW + 10 && spaceLeft >= spaceRight)
+                sx = left - sampleW - 10;
+            else if (spaceRight >= sampleW + 10)
+                sx = right + 10;
+            else
+                sx = Math.Clamp(left - sampleW - 4, mb.Left, Math.Max(mb.Left, mb.Right - sampleW));
 
-            var hdc = GetDC(IntPtr.Zero);
-            if (hdc == IntPtr.Zero) return -1;
-            try
+            int sy = Math.Clamp((top + bottom) / 2 - sampleH / 2, mb.Top, Math.Max(mb.Top, mb.Bottom - sampleH));
+            int w = Math.Min(sampleW, Math.Max(1, mb.Right - sx));
+            int h = Math.Min(sampleH, Math.Max(1, mb.Bottom - sy));
+
+            using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
             {
-                double sum = 0;
-                int count = 0;
-                foreach (var (x, y) in points)
-                {
-                    if (!mb.Contains(x, y)) continue;
-                    if (x >= left && x <= right && y >= top && y <= bottom) continue;
-                    uint pixel = GetPixel(hdc, x, y);
-                    if (pixel == 0xFFFFFFFF) continue;
-                    byte pr = (byte)(pixel & 0xFF);
-                    byte pg = (byte)((pixel >> 8) & 0xFF);
-                    byte pb = (byte)((pixel >> 16) & 0xFF);
-                    sum += RelativeLuminance(pr, pg, pb);
-                    count++;
-                }
-                return count > 0 ? sum / count : -1;
+                g.CopyFromScreen(sx, sy, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
             }
-            finally
+
+            double sum = 0;
+            int count = 0;
+            for (int py = 4; py < h; py += 16)
+            for (int px = 4; px < w; px += 8)
             {
-                ReleaseDC(IntPtr.Zero, hdc);
+                var c = bmp.GetPixel(px, py);
+                sum += PerceptualLuma(c.R, c.G, c.B);
+                count++;
             }
+            return count > 0 ? sum / count : -1;
         }
         catch
         {
@@ -659,7 +653,7 @@ internal static class WindowBackdropHelper
                         int px = Math.Clamp((int)((x + 0.5) * bmp.Width / cols), 0, bmp.Width - 1);
                         int py = Math.Clamp((int)((y + 0.5) * bmp.Height / rows), 0, bmp.Height - 1);
                         var c = bmp.GetPixel(px, py);
-                        total += RelativeLuminance(c.R, c.G, c.B);
+                        total += PerceptualLuma(c.R, c.G, c.B);
                         count++;
                     }
                     if (count > 0) return total / count;
@@ -676,7 +670,7 @@ internal static class WindowBackdropHelper
                     && byte.TryParse(parts[1], out var g)
                     && byte.TryParse(parts[2], out var b))
                 {
-                    return RelativeLuminance(r, g, b);
+                    return PerceptualLuma(r, g, b);
                 }
             }
         }
@@ -696,13 +690,6 @@ internal static class WindowBackdropHelper
         return true;
     }
 
-    private static double RelativeLuminance(byte r, byte g, byte b)
-    {
-        static double Lin(byte v)
-        {
-            double c = v / 255.0;
-            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
-        }
-        return 0.2126 * Lin(r) + 0.7152 * Lin(g) + 0.0722 * Lin(b);
-    }
+    private static double PerceptualLuma(byte r, byte g, byte b) =>
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
 }

@@ -270,7 +270,7 @@ internal static class Program
             ThemeManager.Apply(app.Resources, width != 468, .78);
             window.Width = width;
             typeof(MainWindow).GetMethod("UpdateHeaderLayout", BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
-            foreach (var tab in new[] {window.TabSessions,window.TabTimeline,window.TabMindMap,window.TabCoreMemory,window.TabFocus})
+            foreach (var tab in new[] {window.TabSessions,window.TabMindMap,window.TabCoreMemory,window.TabFocus})
             {
                 tab.IsChecked = true;
                 root.Measure(new Size(width,784));

@@ -436,11 +436,11 @@
                             Margin="0,0,8,0"
                             HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="TabFocus" Content="主线" Padding="8,4.5" FontSize="11.8" GroupName="MainTabs" IsChecked="True" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="当前核心主线、优先下一步与分类话题" />
-                            <RadioButton x:Name="TabCoreMemory" Content="记忆" Padding="8,4.5" FontSize="11.8" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="核心记忆结论、方向交接与本地指令检索" />
-                            <RadioButton x:Name="TabMindMap" Content="导图" Padding="8,4.5" FontSize="11.8" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="交互式思路导图" />
-                            <RadioButton x:Name="TabTimeline" Content="复盘" Padding="8,4.5" FontSize="11.8" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="小时级与天级进展复盘" />
-                            <RadioButton x:Name="TabSessions" Content="会话" Padding="8,4.5" FontSize="11.8" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="全部原始 Agent 会话" />
+                            <RadioButton x:Name="TabFocus" Content="主线" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" IsChecked="True" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="当前核心主线、时间复盘、优先下一步与分类话题" />
+                            <RadioButton x:Name="TabCoreMemory" Content="记忆" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="L1 本地提取 · L2 我的记忆 · L3 方向共识 · L4 跨端 MCP 共享" />
+                            <RadioButton x:Name="TabMindMap" Content="导图" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="交互式思路导图" />
+                            <RadioButton x:Name="TabSessions" Content="会话" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="全部原始 Agent 会话" />
+                            <RadioButton x:Name="TabTimeline" Visibility="Collapsed" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
                         </StackPanel>
                     </Border>
 

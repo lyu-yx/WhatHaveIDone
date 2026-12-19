@@ -24,6 +24,9 @@ namespace WhatHaveIDone;
 public partial class MainWindow
 {
     private int _shownTopics=16;
+    private bool _showTimelineRecap;
+    private string _focusTimeScope = "全部"; // 全部 | 近3小时 | 今日 | 近7天
+
     private void RenderTopicsView(Dictionary<string, TopicCardAnimPlan>? animPlans)
     {
         if (_memory.Topics.Count == 0 && _memory.ArchivedTopics.Count == 0)
@@ -49,10 +52,15 @@ public partial class MainWindow
         if (_memory.EstimatedTokensSavedToday > 0)
             metaPills.Add($"已省 {FormatCompactNumber(_memory.EstimatedTokensSavedToday)} tok");
 
-        ContentHost.Children.Add(MakeHeroFocusCard(
+        ContentHost.Children.Add(MakeHeroFocusCardWithRecapToggle(
             "当前核心主线",
             string.IsNullOrWhiteSpace(_memory.CurrentFocus) ? "正在持续追踪你在多个窗口中的推进重心。" : _memory.CurrentFocus,
             metaPills));
+
+        if (_showTimelineRecap)
+        {
+            ContentHost.Children.Add(MakeInlineTimelineRecapCard());
+        }
 
         if (_topicCategoryFilter != "已归档")
         {
@@ -82,17 +90,29 @@ public partial class MainWindow
             return;
         }
 
+        TimeSpan? scopeWindow = _focusTimeScope switch
+        {
+            "近3小时" => TimeSpan.FromHours(3),
+            "今日" => TimeSpan.FromHours(24),
+            "近7天" => TimeSpan.FromDays(7),
+            _ => null
+        };
+
         var sortedTopics = _memory.Topics
             .Where(t => _topicCategoryFilter == "全部"
                         || string.Equals(ResolveTopicCategory(t), _topicCategoryFilter, StringComparison.OrdinalIgnoreCase))
+            .Where(t => !scopeWindow.HasValue || (DateTimeOffset.Now - t.LastActivity) <= scopeWindow.Value)
             .OrderByDescending(t => t.LastActivity)
             .ToList();
 
         if (sortedTopics.Count == 0)
         {
+            var emptyTitle = _focusTimeScope != "全部"
+                ? $"「{_focusTimeScope}」暂无匹配话题"
+                : $"「{_topicCategoryFilter}」暂无话题";
             ContentHost.Children.Add(MakeGlassCard(
-                $"「{_topicCategoryFilter}」暂无话题",
-                "可点击其他分类标签查看，或在话题卡片上点击分类胶囊随时调整归类。",
+                emptyTitle,
+                "可切换时间范围或分类标签查看，或在话题卡片上点击分类胶囊随时调整归类。",
                 prominent: false));
             return;
         }
@@ -398,6 +418,218 @@ public partial class MainWindow
         }
 
         border.Child = outerGrid;
+        return border;
+    }
+
+    private Border MakeHeroFocusCardWithRecapToggle(string title, string focusBody, IReadOnlyList<string> pills)
+    {
+        var border = new Border
+        {
+            Background = ThemeManager.GetBrush("FocusCardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("FocusCardBorderBrush"),
+            BorderThickness = new Thickness(1.1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(14, 12, 14, 11),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        var stack = new StackPanel();
+        var headDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+
+        // Sleek inline Time-Recap toggle right inside the Hero Focus Card (replaces the duplicate Timeline tab!)
+        var recapBtn = new Border
+        {
+            Background = ThemeManager.GetBrush(_showTimelineRecap || _focusTimeScope != "全部" ? "AccentSoftBrush" : "SurfaceSubtleBrush"),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7.5, 2, 7.5, 2),
+            Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "展开/收起小时级与今日复盘，并按时间范围筛选话题"
+        };
+        var recapLabel = _focusTimeScope != "全部"
+            ? $"复盘 · {_focusTimeScope} {(_showTimelineRecap ? "▴" : "▾")}"
+            : (_showTimelineRecap ? "收起复盘 ▴" : "时间复盘 ▾");
+        recapBtn.Child = new TextBlock
+        {
+            Text = recapLabel,
+            FontSize = 10.3,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource(_showTimelineRecap || _focusTimeScope != "全部" ? "AccentBrush" : "TextSecondaryBrush")
+        };
+        recapBtn.MouseLeftButtonUp += (_, e) =>
+        {
+            _showTimelineRecap = !_showTimelineRecap;
+            RenderCurrentTab(animateFade: false);
+            e.Handled = true;
+        };
+        DockPanel.SetDock(recapBtn, Dock.Right);
+        headDock.Children.Add(recapBtn);
+
+        var headRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        headRow.Children.Add(new WpfPath
+        {
+            Data = (Geometry)FindResource("IconSparkleGeometry"),
+            Fill = (Brush)FindResource("AccentBrush"),
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0)
+        });
+        headRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontFamily = (FontFamily)FindResource("DisplayFont"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        headDock.Children.Add(headRow);
+        stack.Children.Add(headDock);
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = focusBody,
+            FontSize = 13.2,
+            LineHeight = 21,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        if (pills.Count > 0)
+        {
+            var pillRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            foreach (var p in pills)
+            {
+                var tag = new Border
+                {
+                    Background = ThemeManager.GetBrush("SurfaceSubtleBrush"),
+                    CornerRadius = new CornerRadius(5.5),
+                    Padding = new Thickness(6.5, 2, 6.5, 2),
+                    Margin = new Thickness(0, 0, 5, 2)
+                };
+                tag.Child = new TextBlock
+                {
+                    Text = p,
+                    FontSize = 10.2,
+                    Foreground = (Brush)FindResource("TextSecondaryBrush")
+                };
+                pillRow.Children.Add(tag);
+            }
+            stack.Children.Add(pillRow);
+        }
+
+        border.Child = stack;
+        return border;
+    }
+
+    private Border MakeInlineTimelineRecapCard()
+    {
+        var border = new Border
+        {
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("CardBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        var stack = new StackPanel();
+        var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+
+        if (_focusTimeScope != "全部")
+        {
+            var syncBtn = new Button
+            {
+                Content = $"同步{_focusTimeScope}",
+                Style = (Style)FindResource("SubtlePillButtonStyle"),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                FontSize = 10.6
+            };
+            syncBtn.Click += async (_, _) =>
+            {
+                var span = _focusTimeScope switch
+                {
+                    "近3小时" => TimeSpan.FromHours(3),
+                    "今日" => TimeSpan.FromHours(24),
+                    _ => TimeSpan.FromDays(7)
+                };
+                await RunUnifiedSyncAsync(automatic: false, scopeLabel: $"{_focusTimeScope}时间复盘", scopeWindow: span);
+            };
+            DockPanel.SetDock(syncBtn, Dock.Right);
+            topDock.Children.Add(syncBtn);
+        }
+
+        var scopeRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var sc in new[] { "全部", "近3小时", "今日", "近7天" })
+        {
+            bool active = _focusTimeScope == sc;
+            var btn = new Button
+            {
+                Content = sc,
+                Style = (Style)FindResource("SubtlePillButtonStyle"),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                FontSize = 10.8,
+                Margin = new Thickness(0, 0, 5, 2),
+                Background = ThemeManager.GetBrush(active ? "AccentSoftBrush" : "SurfaceSubtleBrush"),
+                Foreground = (Brush)FindResource(active ? "AccentBrush" : "TextSecondaryBrush"),
+                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            var captured = sc;
+            btn.Click += (_, _) =>
+            {
+                _focusTimeScope = captured;
+                RenderCurrentTab(animateFade: false);
+            };
+            scopeRow.Children.Add(btn);
+        }
+        topDock.Children.Add(scopeRow);
+        stack.Children.Add(topDock);
+
+        if (!string.IsNullOrWhiteSpace(_memory.HourlySummary))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "小时级进展",
+                FontSize = 10.8,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("AccentBrush"),
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = _memory.HourlySummary,
+                FontSize = 12,
+                LineHeight = 19,
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(_memory.DailySummary))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "今日与近期脉络",
+                FontSize = 10.8,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = _memory.DailySummary,
+                FontSize = 11.8,
+                LineHeight = 18.8,
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        border.Child = stack;
         return border;
     }
 }

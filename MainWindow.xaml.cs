@@ -38,7 +38,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, MindMapEngine.Camera> _cameras = new();
     private readonly DispatcherTimer _scanTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly DispatcherTimer _evolveTimer = new() { Interval = TimeSpan.FromSeconds(6) };
-    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromMilliseconds(1600) };
     private readonly DispatcherTimer _dockHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _slideAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(12) };
     private readonly DispatcherTimer _fsDebounceTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
@@ -467,7 +467,8 @@ public partial class MainWindow : Window
 
     private static bool DecideAutoDark(double lum)
     {
-        if (lum < 0.42) return true;
+        if (lum < 0) return ThemeManager.IsDark;
+        if (lum < 0.48) return true;
         if (lum > 0.58) return false;
         return ThemeManager.IsDark;
     }

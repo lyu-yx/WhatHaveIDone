@@ -338,7 +338,7 @@ public partial class MainWindow
             int hairlinePx = Math.Max(2, (int)Math.Round(HairlineVisibleDip * mon.Scale));
             int startXPx = _settings.DockSide == "Right" ? wa.Right - hairlinePx : wa.Left - wPx + hairlinePx;
             _shellSlideTransform.X = 0;
-            double startOp = IsCompletelyHiddenStyle ? 0.15 : 1.0;
+            const double startOp = 0.08;
             RootShell.Opacity = startOp;
             WindowBackdropHelper.SetWindowBoundsPhysical(this, startXPx, topPx, wPx, hPx);
             WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
@@ -376,23 +376,26 @@ public partial class MainWindow
         void FinalizeCollapsed()
         {
             if (gen != _slideGeneration || !_isDockCollapsed) return;
+
+            // CRITICAL ORDER TO PREVENT 1-FRAME FLASH:
+            // 1. Cloak the main Acrylic window FIRST before moving or collapsing anything!
+            WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: true);
+            RootShell.Opacity = 0.0;
+            RootShell.IsHitTestVisible = false;
             _shellSlideTransform.X = 0;
             ExpandedMainGrid.Visibility = Visibility.Collapsed;
             CollapsedHairlineStrip.Visibility = Visibility.Collapsed;
             MainWindowChrome.ResizeBorderThickness = new Thickness(0);
 
-            // Always cloak and park the main Acrylic SingleBorderWindow strictly inside its owning monitor:
-            // eliminates Win32 SM_CXMINTRACK minimum width bugs, ghost 'x' caption buttons, and blank-panel flashes!
-            RootShell.Opacity = 0.0;
-            RootShell.IsHitTestVisible = false;
-            int parkInsideX = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
-            WindowBackdropHelper.SetWindowBoundsPhysical(this, parkInsideX, topPx, wPx, hPx);
-            WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: true);
-
+            // 2. Show the independent borderless 6px hairline strip (if Hairline style)
             if (fullHide)
                 HideHairlineWindow();
             else
                 ShowHairlineWindow(mon, topPx, hPx);
+
+            // 3. Silently park the already-cloaked main HWND inside its owning monitor (zero visual flash!)
+            int parkInsideX = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
+            WindowBackdropHelper.SetWindowBoundsPhysical(this, parkInsideX, topPx, wPx, hPx);
         }
 
         if (!animate)
@@ -403,15 +406,14 @@ public partial class MainWindow
 
         if (sharedEdge)
         {
-            // Animate strictly inside owning monitor bounds so not 1 pixel crosses onto adjacent monitor!
             double endShiftDip = _settings.DockSide == "Right" ? _expandedWidthDip * 0.94 : -_expandedWidthDip * 0.94;
             StartInnerTransformSlide(0.0, endShiftDip, RootShell.Opacity, 0.0, FinalizeCollapsed);
         }
         else
         {
+            // Fade smoothly to 0.0 during slide in BOTH Hidden & Hairline modes so the Acrylic slab dissolves seamlessly into the hairline!
             int endXPx = _settings.DockSide == "Right" ? wa.Right - hairlinePx : wa.Left - wPx + hairlinePx;
-            double endOp = fullHide ? 0.0 : 1.0;
-            StartPhysicalSlide(curRect.Left, endXPx, topPx, RootShell.Opacity, endOp, FinalizeCollapsed);
+            StartPhysicalSlide(curRect.Left, endXPx, topPx, RootShell.Opacity, 0.0, FinalizeCollapsed);
         }
     }
 

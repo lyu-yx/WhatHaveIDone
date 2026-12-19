@@ -18,8 +18,12 @@ public partial class MainWindow
     private bool _dreamRunning;
     private DateTimeOffset _nextDreamCheck;
 
-    // Consolidated Inline Core Memory & Direction Workspace State (Zero Popup Windows!)
-    private int _coreSubTab; // 0 = 核心结论, 1 = 方向与交接, 2 = 指令检索
+    // 4-Tier Memory Pyramid inside the Sidebar's 「记忆」 Tab (Zero Popup Windows!):
+    //   0 = L2 我的记忆（已确认个人记忆 & 同步归纳结论，高可信度）
+    //   1 = L1 本地提取（0 Token 自动抽取的候选结论，可一键升格为 L2）
+    //   2 = L3 方向共识（跨会话项目方向、锁定判断、Dreaming 待审建议与交接简报）
+    //   3 = L4 跨端共享（本地 MCP 双向中枢 + 跨 Agent 原文指令秒搜）
+    private int _coreSubTab;
     private string _coreSearch = "";
     private int _corePage;
     private bool _showRetiredInCore;
@@ -39,8 +43,14 @@ public partial class MainWindow
                         && !x.Sources.Any(work.Forgotten.Contains))
             .ToArray();
 
-        // 1. Sleek Top Sub-Bar: only 3 consolidated modes (replaces the old 8-button popup window!)
-        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+        var allCards = PersonalMemory.Load(DataDir, work).Concat(CoreDigest.Build(work, allInstructions)).ToList();
+
+        // Strictly separate L2 (confirmed personal memories & synced conclusions) from L1 (raw local extractions)!
+        var l2Cards = allCards.Where(c => c.Content.Origin is "我的记忆" or "同步归纳").ToList();
+        var l1Cards = allCards.Where(c => c.Content.Origin is not ("我的记忆" or "同步归纳")).ToList();
+
+        // 1. Sleek 4-Layer Pyramid Selector Bar (L2 | L1 | L3 | L4)
+        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
 
         if (_coreSubTab == 0)
         {
@@ -52,7 +62,7 @@ public partial class MainWindow
             DockPanel.SetDock(addMemBtn, Dock.Right);
             topBar.Children.Add(addMemBtn);
         }
-        else if (_coreSubTab == 1)
+        else if (_coreSubTab == 2)
         {
             var addDirBtn = MakeSubtleActionPill(_addingDirection ? "收起" : "＋ 新方向", () =>
             {
@@ -63,53 +73,59 @@ public partial class MainWindow
             topBar.Children.Add(addDirBtn);
         }
 
-        var modePills = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        var cards = PersonalMemory.Load(DataDir, work).Concat(CoreDigest.Build(work, allInstructions)).ToList();
+        var layerBar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var pendingCount = work.Pending.Count;
 
-        modePills.Children.Add(MakeCoreModePill(
-            cards.Count > 0 ? $"核心结论 {cards.Count}" : "核心结论",
-            active: _coreSubTab == 0,
-            onClick: () => { _coreSubTab = 0; _corePage = 0; RenderCurrentTab(animateFade: false); }));
+        layerBar.Children.Add(MakeLayerPill("L2", $"我的记忆 {l2Cards.Count}", "AccentBrush", "AccentSoftBrush", _coreSubTab == 0,
+            () => { _coreSubTab = 0; _corePage = 0; RenderCurrentTab(animateFade: false); }));
 
-        modePills.Children.Add(MakeCoreModePill(
-            pendingCount > 0 ? $"方向与交接 · {pendingCount} 待审" : $"方向与交接 {(work.Directions.Count > 0 ? work.Directions.Count.ToString() : "")}".Trim(),
-            active: _coreSubTab == 1,
-            onClick: () => { _coreSubTab = 1; RenderCurrentTab(animateFade: false); }));
+        layerBar.Children.Add(MakeLayerPill("L1", $"本地提取 {l1Cards.Count}", "CatEngBarBrush", "CatEngBgBrush", _coreSubTab == 1,
+            () => { _coreSubTab = 1; _corePage = 0; RenderCurrentTab(animateFade: false); }));
 
-        modePills.Children.Add(MakeCoreModePill(
-            "指令检索",
-            active: _coreSubTab == 2,
-            onClick: () => { _coreSubTab = 2; _corePage = 0; RenderCurrentTab(animateFade: false); }));
+        layerBar.Children.Add(MakeLayerPill("L3",
+            pendingCount > 0 ? $"方向共识 · {pendingCount}待审" : $"方向共识 {work.Directions.Count}",
+            "CatExploreBarBrush", "CatExploreBgBrush", _coreSubTab == 2,
+            () => { _coreSubTab = 2; RenderCurrentTab(animateFade: false); }));
 
-        topBar.Children.Add(modePills);
+        layerBar.Children.Add(MakeLayerPill("L4", "跨端共享", "CatWorkBarBrush", "CatWorkBgBrush", _coreSubTab == 3,
+            () => { _coreSubTab = 3; _corePage = 0; RenderCurrentTab(animateFade: false); }));
+
+        topBar.Children.Add(layerBar);
         ContentHost.Children.Add(topBar);
 
-        if (_coreSubTab == 0)
-            RenderInlineCoreConclusions(cards, work);
-        else if (_coreSubTab == 1)
-            RenderInlineDirectionsView(work, enabled);
-        else
-            RenderInlineInstructionSearch(allInstructions, work);
+        switch (_coreSubTab)
+        {
+            case 0:
+                RenderL2CuratedMemories(l2Cards, work);
+                break;
+            case 1:
+                RenderL1LocalExtractions(l1Cards, work);
+                break;
+            case 2:
+                RenderL3DirectionsView(work, enabled);
+                break;
+            default:
+                RenderL4SharedMcpAndSearch(allInstructions, work);
+                break;
+        }
     }
 
-    // ==================== MODE 1: 核心结论 ====================
+    // ==================== L2: 我的记忆 & 同步归纳（已确认高可信层） ====================
 
-    private void RenderInlineCoreConclusions(List<MemoryCard> allCards, Workspace work)
+    private void RenderL2CuratedMemories(List<MemoryCard> l2Cards, Workspace work)
     {
         if (_addingPersonalMemory)
-            ContentHost.Children.Add(MakeQuickAddPersonalMemoryCard(work));
+            ContentHost.Children.Add(MakeQuickAddPersonalMemoryCard());
 
-        // Sleek Inline Glass Search Bar
-        ContentHost.Children.Add(MakeCoreSearchBar("搜索记忆结论、主题或关键词…", () =>
+        ContentHost.Children.Add(MakeCoreSearchBar("搜索 L2 已确认记忆与同步归纳…", () =>
         {
             _corePage = 0;
             RenderCurrentTab(animateFade: false);
         }));
 
         var filtered = string.IsNullOrWhiteSpace(_coreSearch)
-            ? allCards
-            : allCards.Where(c => CoreDigest.Matches(c, _coreSearch)).ToList();
+            ? l2Cards
+            : l2Cards.Where(c => CoreDigest.Matches(c, _coreSearch)).ToList();
 
         int pages = Math.Max(1, (filtered.Count + CorePageSize - 1) / CorePageSize);
         _corePage = Math.Clamp(_corePage, 0, pages - 1);
@@ -117,68 +133,91 @@ public partial class MainWindow
         var metaRow = new DockPanel { Margin = new Thickness(2, 0, 2, 7) };
         if (work.Retired.Count > 0)
         {
-            var retiredBtn = new Border
-            {
-                Background = Brushes.Transparent,
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(5, 1.5, 5, 1.5),
-                Cursor = Cursors.Hand
-            };
-            retiredBtn.Child = new TextBlock
-            {
-                Text = _showRetiredInCore ? "隐藏已移出待办" : $"已移出待办 · {work.Retired.Count}",
-                FontSize = 10.6,
-                Foreground = (Brush)FindResource("AccentBrush")
-            };
-            retiredBtn.MouseLeftButtonUp += (_, e) =>
+            var retiredBtn = MakeTinyCardAction(_showRetiredInCore ? "隐藏已移出待办" : $"已移出待办 {work.Retired.Count}", () =>
             {
                 _showRetiredInCore = !_showRetiredInCore;
                 RenderCurrentTab(animateFade: false);
-                e.Handled = true;
-            };
+            });
             DockPanel.SetDock(retiredBtn, Dock.Right);
             metaRow.Children.Add(retiredBtn);
         }
 
         metaRow.Children.Add(new TextBlock
         {
-            Text = $"{filtered.Count} 条核心结论 · 第 {_corePage + 1}/{pages} 页",
-            FontSize = 11,
+            Text = $"L2 核心层 · {filtered.Count} 条已确认结论 · 第 {_corePage + 1}/{pages} 页",
+            FontSize = 10.8,
             Foreground = (Brush)FindResource("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center
         });
         ContentHost.Children.Add(metaRow);
 
         if (_showRetiredInCore && work.Retired.Count > 0)
-        {
             ContentHost.Children.Add(MakeRetiredGoalsCard(work));
-        }
 
         if (filtered.Count == 0)
         {
-            var emptyCard = MakeGlassCard(
-                string.IsNullOrWhiteSpace(_coreSearch) ? "暂无提炼结论" : $"未找到与「{_coreSearch}」匹配的结论",
-                "本地扫描与同步会自动提炼高价值结论；你也可以点击右上角「＋ 记一条」手动记录，或切到「指令检索」查找原文。",
-                prominent: false);
-            ContentHost.Children.Add(emptyCard);
+            ContentHost.Children.Add(MakeGlassCard(
+                string.IsNullOrWhiteSpace(_coreSearch) ? "L2 暂无已确认记忆" : $"L2 未匹配到「{_coreSearch}」",
+                "你可以点右上角「＋ 记一条」写下重要结论，或在「L1 本地提取」中挑选有价值的候选结论一键升格到 L2。",
+                prominent: false));
             return;
         }
 
         foreach (var card in filtered.Skip(_corePage * CorePageSize).Take(CorePageSize))
-        {
-            ContentHost.Children.Add(MakeInlineMemoryCard(card, work));
-        }
+            ContentHost.Children.Add(MakeInlineMemoryCard(card, work, isL2: true));
 
         if (pages > 1)
             ContentHost.Children.Add(MakeCorePagerBar(_corePage, pages));
     }
 
-    private Border MakeQuickAddPersonalMemoryCard(Workspace work)
+    // ==================== L1: 本地提取（零成本自动抽取候选层） ====================
+
+    private void RenderL1LocalExtractions(List<MemoryCard> l1Cards, Workspace work)
+    {
+        ContentHost.Children.Add(MakeCoreSearchBar("搜索 L1 本地自动提取的候选结论…", () =>
+        {
+            _corePage = 0;
+            RenderCurrentTab(animateFade: false);
+        }));
+
+        var filtered = string.IsNullOrWhiteSpace(_coreSearch)
+            ? l1Cards
+            : l1Cards.Where(c => CoreDigest.Matches(c, _coreSearch)).ToList();
+
+        int pages = Math.Max(1, (filtered.Count + CorePageSize - 1) / CorePageSize);
+        _corePage = Math.Clamp(_corePage, 0, pages - 1);
+
+        ContentHost.Children.Add(new TextBlock
+        {
+            Text = $"L1 本地提取层 · {filtered.Count} 条自动候选 · 0 Token 抽取 · 点「↑ 升格 L2」可沉淀为长期记忆",
+            FontSize = 10.8,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 0, 2, 7)
+        });
+
+        if (filtered.Count == 0)
+        {
+            ContentHost.Children.Add(MakeGlassCard(
+                "L1 暂无匹配的本地提取记录",
+                "随着本机 Claude / Cage / Codex / Antigravity 会话积累，这里会自动呈现零成本提取的候选结论。",
+                prominent: false));
+            return;
+        }
+
+        foreach (var card in filtered.Skip(_corePage * CorePageSize).Take(CorePageSize))
+            ContentHost.Children.Add(MakeInlineMemoryCard(card, work, isL2: false));
+
+        if (pages > 1)
+            ContentHost.Children.Add(MakeCorePagerBar(_corePage, pages));
+    }
+
+    private Border MakeQuickAddPersonalMemoryCard()
     {
         var border = new Border
         {
-            Background = (Brush)FindResource("FocusCardBgBrush"),
-            BorderBrush = (Brush)FindResource("FocusCardBorderBrush"),
+            Background = ThemeManager.GetBrush("FocusCardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("FocusCardBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),
@@ -187,7 +226,7 @@ public partial class MainWindow
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock
         {
-            Text = "✦ 记一条个人核心记忆",
+            Text = "✦ 新增 L2 · 我的记忆",
             FontSize = 11.8,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("AccentBrush"),
@@ -208,7 +247,7 @@ public partial class MainWindow
             _addingPersonalMemory = false;
             RenderCurrentTab(animateFade: false);
         }));
-        btns.Children.Add(MakeSubtleActionPill("保存记忆", () =>
+        btns.Children.Add(MakeSubtleActionPill("保存至 L2", () =>
         {
             var t = titleBox.Box.Text.Trim();
             var c = concBox.Box.Text.Trim();
@@ -220,7 +259,7 @@ public partial class MainWindow
             }
             SavePersonalDigest(new Digest(DisclosureFilter.Clean(t), DisclosureFilter.Clean(c), DisclosureFilter.Clean(b), "我的记忆"));
             _addingPersonalMemory = false;
-            FooterStatusText.Text = $"已保存核心记忆「{t}」";
+            FooterStatusText.Text = $"已保存 L2 记忆「{t}」";
             RenderCurrentTab(animateFade: false);
         }, accent: true));
 
@@ -253,24 +292,24 @@ public partial class MainWindow
         catch { }
     }
 
-    private Border MakeInlineMemoryCard(MemoryCard card, Workspace work)
+    private Border MakeInlineMemoryCard(MemoryCard card, Workspace work, bool isL2)
     {
         var row = card.Row;
         var summary = card.Content;
         bool isEditing = string.Equals(_editingMemoryId, row.Id, StringComparison.OrdinalIgnoreCase);
         bool showEvidence = _expandedEvidenceIds.Contains(row.Id);
 
-        var (barKey, bgKey, fgKey, originLabel) = summary.Origin switch
-        {
-            "我的记忆" => ("AccentBrush", "AccentSoftBrush", "AccentBrush", "我的记忆"),
-            "同步归纳" => ("CatExploreBarBrush", "CatExploreBgBrush", "CatExploreFgBrush", "同步归纳"),
-            _ => ("CatEngBarBrush", "CatEngBgBrush", "CatEngFgBrush", "本地提取")
-        };
+        // Visually unmistakable contrast between L2 (elevated teal/lavender solid accent) vs L1 (subtle muted slate)
+        var (barKey, bgKey, fgKey, badgeText) = isL2
+            ? (summary.Origin == "我的记忆"
+                ? ("AccentBrush", "AccentSoftBrush", "AccentBrush", "L2 · 我的记忆")
+                : ("CatExploreBarBrush", "CatExploreBgBrush", "CatExploreFgBrush", "L2 · 同步归纳"))
+            : ("CatEngBarBrush", "CatEngBgBrush", "CatEngFgBrush", "L1 · 本地提取");
 
         var border = new Border
         {
-            Background = (Brush)FindResource("CardBgBrush"),
-            BorderBrush = (Brush)FindResource(isEditing ? "FocusCardBorderBrush" : "CardBorderBrush"),
+            Background = ThemeManager.GetBrush(isL2 ? "CardBgBrush" : "SurfaceSubtleBrush"),
+            BorderBrush = ThemeManager.GetBrush(isEditing ? "FocusCardBorderBrush" : (isL2 ? "CardBorderBrush" : "DividerBrush")),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),
@@ -279,7 +318,7 @@ public partial class MainWindow
         AttachHoverGlow(border, isProminent: false);
 
         var outer = new Grid();
-        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isL2 ? 3.5 : 2.2) });
         outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var bar = new Border
@@ -287,7 +326,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(1.5),
             Margin = new Thickness(0, 2, 0, 2),
             Background = (Brush)FindResource(barKey),
-            Opacity = 0.85
+            Opacity = isL2 ? 0.92 : 0.55
         };
         Grid.SetColumn(bar, 0);
         outer.Children.Add(bar);
@@ -296,10 +335,24 @@ public partial class MainWindow
         Grid.SetColumn(stack, 1);
         outer.Children.Add(stack);
 
-        // Header Meta Row: Origin Pill + Agent + Time + Compact Actions
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
         var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(rightBtns, Dock.Right);
+
+        if (!isL2 && !isEditing)
+        {
+            rightBtns.Children.Add(MakeTinyCardAction("↑ 升格 L2", () =>
+            {
+                work.Curated[row.Id] = new Digest(
+                    DisclosureFilter.Clean(summary.Title),
+                    DisclosureFilter.Clean(summary.Conclusion),
+                    DisclosureFilter.Clean(summary.Basis),
+                    "我的记忆");
+                SaveMemory();
+                FooterStatusText.Text = $"已升格至 L2 我的记忆：「{summary.Title}」";
+                RenderCurrentTab(animateFade: false);
+            }, highlight: true));
+        }
 
         if (row.Agent != "本人")
         {
@@ -319,14 +372,14 @@ public partial class MainWindow
         var leftMeta = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var originPill = new Border
         {
-            Background = (Brush)FindResource(bgKey),
-            CornerRadius = new CornerRadius(4.5),
-            Padding = new Thickness(5.5, 1.5, 5.5, 1.5),
+            Background = ThemeManager.GetBrush(bgKey),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
             Margin = new Thickness(0, 0, 6, 0)
         };
         originPill.Child = new TextBlock
         {
-            Text = originLabel,
+            Text = badgeText,
             FontSize = 9.8,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource(fgKey)
@@ -336,7 +389,7 @@ public partial class MainWindow
         leftMeta.Children.Add(new TextBlock
         {
             Text = $"{row.Agent} · {FormatRelativeTime(row.When)}",
-            FontSize = 10.5,
+            FontSize = 10.4,
             Foreground = (Brush)FindResource("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -356,16 +409,16 @@ public partial class MainWindow
             var editBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
             if (work.Curated.ContainsKey(row.Id))
             {
-                editBtns.Children.Add(MakeSubtleActionPill("恢复自动", () =>
+                editBtns.Children.Add(MakeSubtleActionPill("退回 L1", () =>
                 {
                     work.Curated.Remove(row.Id);
                     SaveMemory();
                     _editingMemoryId = null;
-                    FooterStatusText.Text = "已恢复自动提取结论";
+                    FooterStatusText.Text = "已恢复为 L1 自动提取";
                     RenderCurrentTab(animateFade: false);
                 }));
             }
-            editBtns.Children.Add(MakeSubtleActionPill("保存", () =>
+            editBtns.Children.Add(MakeSubtleActionPill("保存至 L2", () =>
             {
                 var t = titleBox.Box.Text.Trim();
                 var c = concBox.Box.Text.Trim();
@@ -377,7 +430,8 @@ public partial class MainWindow
                     "我的记忆");
                 SaveMemory();
                 _editingMemoryId = null;
-                FooterStatusText.Text = "已更新核心记忆";
+                _coreSubTab = 0;
+                FooterStatusText.Text = "已保存至 L2 我的记忆";
                 RenderCurrentTab(animateFade: false);
             }, accent: true));
             stack.Children.Add(editBtns);
@@ -388,9 +442,9 @@ public partial class MainWindow
             {
                 Text = summary.Title,
                 FontFamily = (FontFamily)FindResource("DisplayFont"),
-                FontSize = 13.5,
+                FontSize = isL2 ? 13.7 : 12.9,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                Foreground = (Brush)FindResource(isL2 ? "TextPrimaryBrush" : "TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 3.5)
             });
@@ -398,9 +452,9 @@ public partial class MainWindow
             stack.Children.Add(new TextBlock
             {
                 Text = summary.Conclusion,
-                FontSize = 12.4,
-                LineHeight = 19.6,
-                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                FontSize = isL2 ? 12.4 : 11.9,
+                LineHeight = 19.4,
+                Foreground = (Brush)FindResource(isL2 ? "TextSecondaryBrush" : "TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap
             });
 
@@ -416,7 +470,7 @@ public partial class MainWindow
                 basisBorder.Child = new TextBlock
                 {
                     Text = summary.Basis,
-                    FontSize = 11.4,
+                    FontSize = 11.3,
                     LineHeight = 17.5,
                     Foreground = (Brush)FindResource("TextMutedBrush"),
                     TextWrapping = TextWrapping.Wrap
@@ -428,7 +482,7 @@ public partial class MainWindow
             {
                 var evBox = new Border
                 {
-                    Background = (Brush)FindResource("SurfaceSubtleBrush"),
+                    Background = ThemeManager.GetBrush("SurfaceSubtleBrush"),
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(9, 7, 9, 7),
                     Margin = new Thickness(0, 7, 0, 0)
@@ -439,7 +493,7 @@ public partial class MainWindow
                     evStack.Children.Add(new TextBlock
                     {
                         Text = "原始问题：" + card.Parent.Request,
-                        FontSize = 11.2,
+                        FontSize = 11.1,
                         Foreground = (Brush)FindResource("TextSecondaryBrush"),
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 0, 0, 4)
@@ -448,7 +502,7 @@ public partial class MainWindow
                 evStack.Children.Add(new TextBlock
                 {
                     Text = "触发指令：" + row.Request,
-                    FontSize = 11.2,
+                    FontSize = 11.1,
                     Foreground = (Brush)FindResource("TextSecondaryBrush"),
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -457,7 +511,7 @@ public partial class MainWindow
                     evStack.Children.Add(new TextBlock
                     {
                         Text = "回复摘录：" + row.Outcome,
-                        FontSize = 11.2,
+                        FontSize = 11.1,
                         Foreground = (Brush)FindResource("TextMutedBrush"),
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 4, 0, 0)
@@ -476,8 +530,8 @@ public partial class MainWindow
     {
         var border = new Border
         {
-            Background = (Brush)FindResource("CardBgBrush"),
-            BorderBrush = (Brush)FindResource("DividerBrush"),
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("DividerBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(11),
             Padding = new Thickness(11, 9, 11, 9),
@@ -535,21 +589,29 @@ public partial class MainWindow
         return border;
     }
 
-    // ==================== MODE 2: 方向与交接（合并原 5 个冗余页签） ====================
+    // ==================== L3: 方向共识 & Dreaming 审阅 ====================
 
-    private void RenderInlineDirectionsView(Workspace work, string[] enabled)
+    private void RenderL3DirectionsView(Workspace work, string[] enabled)
     {
         if (_addingDirection)
             ContentHost.Children.Add(MakeQuickCreateDirectionCard(work, enabled));
 
-        // 1. Pending Dreaming Proposals inline review card (if any!)
+        ContentHost.Children.Add(new TextBlock
+        {
+            Text = $"L3 方向共识层 · 沉淀长期项目目标、锁定判断与跨 Agent 交接简报（{work.Directions.Count} 个方向 · {work.Pending.Count} 条待审）",
+            FontSize = 10.8,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 0, 2, 8)
+        });
+
         if (work.Pending.Count > 0)
         {
             var data = ProjectResolver.Resolve(work, EvidenceIndex.Snapshot(enabled));
             var reviewCard = new Border
             {
-                Background = (Brush)FindResource("FocusCardBgBrush"),
-                BorderBrush = (Brush)FindResource("FocusCardBorderBrush"),
+                Background = ThemeManager.GetBrush("FocusCardBgBrush"),
+                BorderBrush = ThemeManager.GetBrush("FocusCardBorderBrush"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(12, 10, 12, 10),
@@ -558,7 +620,7 @@ public partial class MainWindow
             var rStack = new StackPanel();
             rStack.Children.Add(new TextBlock
             {
-                Text = $"✦ 待审整理建议 · {work.Pending.Count}",
+                Text = $"✦ Dreaming 待审整理建议 · {work.Pending.Count}",
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = (Brush)FindResource("AccentBrush"),
@@ -571,7 +633,7 @@ public partial class MainWindow
                 var dirName = work.Directions.FirstOrDefault(d => d.Id == captured.DirectionId)?.Name ?? "方向";
                 var itemBox = new Border
                 {
-                    Background = (Brush)FindResource("CardBgBrush"),
+                    Background = ThemeManager.GetBrush("CardBgBrush"),
                     CornerRadius = new CornerRadius(8.5),
                     Padding = new Thickness(9, 7, 9, 7),
                     Margin = new Thickness(0, 0, 0, 6)
@@ -587,11 +649,11 @@ public partial class MainWindow
                         var hits = MemorySearch.Find(data, captured.Project, "").ToArray();
                         ChangeValidator.Apply(work, captured, hits);
                         SaveMemory();
-                        FooterStatusText.Text = $"已采纳建议并写入「{dirName}」";
+                        FooterStatusText.Text = $"已采纳建议并写入 L3 方向「{dirName}」";
                         RenderCurrentTab(animateFade: false);
                     }
                     catch (Exception ex) { FooterStatusText.Text = ex.Message; }
-                }));
+                }, highlight: true));
                 actBtns.Children.Add(MakeTinyCardAction("忽略", () =>
                 {
                     work.Dismissed.Add(captured.Key);
@@ -605,7 +667,7 @@ public partial class MainWindow
                     Text = $"[{captured.Kind}] {dirName}",
                     FontSize = 10.8,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = (Brush)FindResource("AccentBrush")
+                    Foreground = (Brush)FindResource("CatExploreFgBrush")
                 });
                 iStack.Children.Add(iHead);
                 iStack.Children.Add(new TextBlock
@@ -634,28 +696,25 @@ public partial class MainWindow
             ContentHost.Children.Add(reviewCard);
         }
 
-        // 2. Directions list with 1-click Copy Handoff Briefing
         if (work.Directions.Count == 0)
         {
             ContentHost.Children.Add(MakeGlassCard(
-                "尚未建立专项方向档案",
-                "点击右上角「＋ 新方向」可为一个跨 Agent 长期项目建立目标、沉淀锁定判断，并一键复制跨模型交接简报（也已通过 MCP get_project_briefing 自动开放给所有 Agent）。",
+                "尚未建立 L3 方向共识档案",
+                "点击右上角「＋ 新方向」可为一个长期项目建立目标、验收标准与锁定判断，并一键复制交接简报（同时自动同步到 L4 MCP 的 get_project_briefing 工具）。",
                 prominent: false));
             return;
         }
 
         foreach (var dir in work.Directions.OrderByDescending(d => d.Progress))
-        {
             ContentHost.Children.Add(MakeInlineDirectionCard(work, dir));
-        }
     }
 
     private Border MakeQuickCreateDirectionCard(Workspace work, string[] enabled)
     {
         var border = new Border
         {
-            Background = (Brush)FindResource("FocusCardBgBrush"),
-            BorderBrush = (Brush)FindResource("FocusCardBorderBrush"),
+            Background = ThemeManager.GetBrush("FocusCardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("FocusCardBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),
@@ -664,10 +723,10 @@ public partial class MainWindow
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock
         {
-            Text = "✦ 新建跨 Agent 方向档案",
+            Text = "✦ 新建 L3 · 方向共识档案",
             FontSize = 11.8,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("AccentBrush"),
+            Foreground = (Brush)FindResource("CatExploreFgBrush"),
             Margin = new Thickness(0, 0, 0, 7)
         });
 
@@ -700,7 +759,7 @@ public partial class MainWindow
             });
             SaveMemory();
             _addingDirection = false;
-            FooterStatusText.Text = $"已创建方向「{nm}」";
+            FooterStatusText.Text = $"已创建 L3 方向「{nm}」";
             RenderCurrentTab(animateFade: false);
         }, accent: true));
 
@@ -716,8 +775,8 @@ public partial class MainWindow
 
         var border = new Border
         {
-            Background = (Brush)FindResource("CardBgBrush"),
-            BorderBrush = (Brush)FindResource("CardBorderBrush"),
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("CardBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),
@@ -725,7 +784,24 @@ public partial class MainWindow
         };
         AttachHoverGlow(border, isProminent: false);
 
-        var stack = new StackPanel();
+        var outer = new Grid();
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3.5) });
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var leftBar = new Border
+        {
+            CornerRadius = new CornerRadius(1.5),
+            Margin = new Thickness(0, 2, 0, 2),
+            Background = (Brush)FindResource("CatExploreBarBrush"),
+            Opacity = 0.88
+        };
+        Grid.SetColumn(leftBar, 0);
+        outer.Children.Add(leftBar);
+
+        var stack = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+        Grid.SetColumn(stack, 1);
+        outer.Children.Add(stack);
+
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(actions, Dock.Right);
@@ -739,11 +815,11 @@ public partial class MainWindow
                 if (!string.IsNullOrWhiteSpace(built)) sb.AppendLine(built);
             }
             var output = sb.Length > 0 ? sb.ToString().Trim() : $"# {dir.Name}\n目标：{dir.Goal}\n验收：{dir.Acceptance}";
-            try { Clipboard.SetText(output); FooterStatusText.Text = $"已复制「{dir.Name}」跨 Agent 交接简报"; }
+            try { Clipboard.SetText(output); FooterStatusText.Text = $"已复制 L3「{dir.Name}」跨 Agent 交接简报"; }
             catch { FooterStatusText.Text = "剪贴板暂不可用"; }
-        }));
+        }, highlight: true));
 
-        actions.Children.Add(MakeTinyCardAction(expanded ? "收起" : $"详情 ({notes.Count})", () =>
+        actions.Children.Add(MakeTinyCardAction(expanded ? "收起" : $"共识 ({notes.Count})", () =>
         {
             if (!_expandedDirectionIds.Remove(dir.Id)) _expandedDirectionIds.Add(dir.Id);
             RenderCurrentTab(animateFade: false);
@@ -790,7 +866,7 @@ public partial class MainWindow
             {
                 stack.Children.Add(new TextBlock
                 {
-                    Text = "暂无沉淀笔记，可等待后台整理或通过 MCP 同步上下文。",
+                    Text = "暂无沉淀共识笔记，Dreaming 整理采纳后会显示在此。",
                     FontSize = 11.2,
                     Foreground = (Brush)FindResource("TextMutedBrush"),
                     Margin = new Thickness(0, 4, 0, 0)
@@ -826,15 +902,75 @@ public partial class MainWindow
             }
         }
 
-        border.Child = stack;
+        border.Child = outer;
         return border;
     }
 
-    // ==================== MODE 3: 指令检索（合并指令记录 + 查找证据） ====================
+    // ==================== L4: 跨端共享（本地 MCP 双向中枢 + 原文指令秒搜） ====================
 
-    private void RenderInlineInstructionSearch(Instruction[] allInstructions, Workspace work)
+    private void RenderL4SharedMcpAndSearch(Instruction[] allInstructions, Workspace work)
     {
-        ContentHost.Children.Add(MakeCoreSearchBar("检索跨 Agent 历史指令、提问与结论原文…", () =>
+        // L4 MCP Hub Status & 1-Click Registration Card
+        var mcpCard = new Border
+        {
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("CardBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 9)
+        };
+        var mOuter = new Grid();
+        mOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3.5) });
+        mOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var mBar = new Border
+        {
+            CornerRadius = new CornerRadius(1.5),
+            Margin = new Thickness(0, 2, 0, 2),
+            Background = (Brush)FindResource("CatWorkBarBrush"),
+            Opacity = 0.90
+        };
+        Grid.SetColumn(mBar, 0);
+        mOuter.Children.Add(mBar);
+
+        var mStack = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+        Grid.SetColumn(mStack, 1);
+        mOuter.Children.Add(mStack);
+
+        var mHead = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+        var installBtn = MakeSubtleActionPill("一键接入 MCP", () =>
+        {
+            var report = McpInstaller.InstallAll();
+            FooterStatusText.Text = report.Summary;
+            _statusUntil = DateTimeOffset.Now.AddSeconds(25);
+        }, accent: true);
+        DockPanel.SetDock(installBtn, Dock.Right);
+        mHead.Children.Add(installBtn);
+
+        mHead.Children.Add(new TextBlock
+        {
+            Text = "L4 · 本地 MCP 跨端共享中枢",
+            FontFamily = (FontFamily)FindResource("DisplayFont"),
+            FontSize = 13.2,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("CatWorkFgBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        mStack.Children.Add(mHead);
+
+        mStack.Children.Add(new TextBlock
+        {
+            Text = "已向 Claude Code / Codex / Antigravity 开放 8 个本地工具（读主线、查交接、搜原文 + 双向勾选/新增待办），无需服务器、100% 本地运行。",
+            FontSize = 11.6,
+            LineHeight = 18.2,
+            Foreground = (Brush)FindResource("TextSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        mcpCard.Child = mOuter;
+        ContentHost.Children.Add(mcpCard);
+
+        // Cross-Agent Raw Instruction Full-Text Search
+        ContentHost.Children.Add(MakeCoreSearchBar("跨 Agent 原文指令秒搜（Claude / Cage / Codex / Antigravity）…", () =>
         {
             _corePage = 0;
             RenderCurrentTab(animateFade: false);
@@ -846,8 +982,8 @@ public partial class MainWindow
 
         ContentHost.Children.Add(new TextBlock
         {
-            Text = $"{matched.Length} 条本地指令记录 · 0 Token 瞬时检索 · 第 {_corePage + 1}/{pages} 页",
-            FontSize = 11,
+            Text = $"{matched.Length} 条跨端原文指令 · 0 Token 瞬时检索 · 第 {_corePage + 1}/{pages} 页",
+            FontSize = 10.8,
             Foreground = (Brush)FindResource("TextMutedBrush"),
             Margin = new Thickness(2, 0, 0, 7)
         });
@@ -863,8 +999,8 @@ public partial class MainWindow
             var captured = item;
             var card = new Border
             {
-                Background = (Brush)FindResource("CardBgBrush"),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
+                Background = ThemeManager.GetBrush("CardBgBrush"),
+                BorderBrush = ThemeManager.GetBrush("CardBorderBrush"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(11),
                 Padding = new Thickness(11.5, 9, 11.5, 9),
@@ -874,7 +1010,7 @@ public partial class MainWindow
 
             var stack = new StackPanel();
             var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            var saveBtn = MakeTinyCardAction("存为记忆", () =>
+            var saveBtn = MakeTinyCardAction("↑ 存为 L2", () =>
             {
                 _editingMemoryId = captured.Id;
                 _coreSubTab = 0;
@@ -889,7 +1025,7 @@ public partial class MainWindow
                         "我的记忆");
                 }
                 RenderCurrentTab(animateFade: false);
-            });
+            }, highlight: true);
             DockPanel.SetDock(saveBtn, Dock.Right);
             top.Children.Add(saveBtn);
 
@@ -908,7 +1044,7 @@ public partial class MainWindow
             stack.Children.Add(new TextBlock
             {
                 Text = captured.Request,
-                FontSize = 12.1,
+                FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 Foreground = (Brush)FindResource("TextPrimaryBrush"),
                 TextWrapping = TextWrapping.Wrap
@@ -935,18 +1071,32 @@ public partial class MainWindow
 
     // ==================== SHARED COMPACT UI HELPERS ====================
 
-    private Button MakeCoreModePill(string label, bool active, Action onClick)
+    private Button MakeLayerPill(string tierCode, string label, string dotKey, string activeBgKey, bool active, Action onClick)
     {
+        var inner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        inner.Children.Add(new Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = (Brush)FindResource(dotKey),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 4.5, 0)
+        });
+        inner.Children.Add(new TextBlock
+        {
+            Text = $"{tierCode} {label}",
+            FontSize = 10.8,
+            FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal
+        });
+
         var btn = new Button
         {
-            Content = label,
+            Content = inner,
             Style = (Style)FindResource("SubtlePillButtonStyle"),
-            Padding = new Thickness(9, 3.5, 9, 3.5),
-            FontSize = 11.2,
-            Margin = new Thickness(0, 0, 5, 4),
-            Background = (Brush)FindResource(active ? "AccentSoftBrush" : "SurfaceSubtleBrush"),
-            Foreground = (Brush)FindResource(active ? "AccentBrush" : "TextSecondaryBrush"),
-            FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal
+            Padding = new Thickness(7.5, 3.5, 8, 3.5),
+            Margin = new Thickness(0, 0, 4.5, 4),
+            Background = ThemeManager.GetBrush(active ? activeBgKey : "SurfaceSubtleBrush"),
+            Foreground = (Brush)FindResource(active ? dotKey : "TextSecondaryBrush")
         };
         btn.Click += (_, _) => onClick();
         return btn;
@@ -966,11 +1116,11 @@ public partial class MainWindow
         return btn;
     }
 
-    private Border MakeTinyCardAction(string text, Action onClick)
+    private Border MakeTinyCardAction(string text, Action onClick, bool highlight = false)
     {
         var b = new Border
         {
-            Background = (Brush)FindResource("SurfaceSubtleBrush"),
+            Background = ThemeManager.GetBrush(highlight ? "AccentSoftBrush" : "SurfaceSubtleBrush"),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(6, 1.5, 6, 1.5),
             Margin = new Thickness(4, 0, 0, 0),
@@ -980,10 +1130,11 @@ public partial class MainWindow
         {
             Text = text,
             FontSize = 10,
-            Foreground = (Brush)FindResource("TextSecondaryBrush")
+            FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = (Brush)FindResource(highlight ? "AccentBrush" : "TextSecondaryBrush")
         };
-        b.MouseEnter += (_, _) => b.Background = (Brush)FindResource("SurfaceHoverBrush");
-        b.MouseLeave += (_, _) => b.Background = (Brush)FindResource("SurfaceSubtleBrush");
+        b.MouseEnter += (_, _) => b.Background = ThemeManager.GetBrush("SurfaceHoverBrush");
+        b.MouseLeave += (_, _) => b.Background = ThemeManager.GetBrush(highlight ? "AccentSoftBrush" : "SurfaceSubtleBrush");
         b.MouseLeftButtonUp += (_, e) => { onClick(); e.Handled = true; };
         return b;
     }
@@ -992,8 +1143,8 @@ public partial class MainWindow
     {
         var searchBorder = new Border
         {
-            Background = (Brush)FindResource("CardBgBrush"),
-            BorderBrush = (Brush)FindResource("CardBorderBrush"),
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = ThemeManager.GetBrush("CardBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9.5),
             Padding = new Thickness(10, 5.5, 8, 5.5),
@@ -1038,8 +1189,8 @@ public partial class MainWindow
     {
         var container = new Border
         {
-            Background = (Brush)FindResource("SurfaceSubtleBrush"),
-            BorderBrush = (Brush)FindResource("DividerBrush"),
+            Background = ThemeManager.GetBrush("SurfaceSubtleBrush"),
+            BorderBrush = ThemeManager.GetBrush("DividerBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8, 5, 8, 5),
