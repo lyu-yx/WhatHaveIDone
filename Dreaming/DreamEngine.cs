@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 namespace WhatHaveIDone;
 
-internal static class DreamEngine
+internal static partial class DreamEngine
 {
     internal sealed record Result(string Kind,string Text,string Reason,string[] Sources,string? Replaces);
     internal sealed record Batch(Result[] Suggestions);
@@ -42,7 +42,7 @@ internal static class DreamEngine
     internal static Draft? Prepare(Workspace w,Direction d,string project,IEnumerable<Hit> hits)
     {
         if(!d.Projects.Contains(project))return null;
-        var scoped=hits.Where(h=>h.Source.Project==project).ToArray();
+        var scoped=hits.Where(h=>h.Source.Project==project && (d.LinkedTopicId==null || d.Sessions.Contains(h.Source.Session))).ToArray();
         var lookup=scoped.ToLookup(h=>h.Entry.Id);
         var notes=w.Notes.Where(n=>n.Project==project&&n.DirectionId==d.Id&&!n.Revoked&&n.Sources.All(id=>lookup[id].Any(x=>x.Verified())))
             .TakeLast(6).Select(n=>new {n.Id,n.Kind,n.Text,n.Locked});
@@ -52,7 +52,7 @@ internal static class DreamEngine
             "格式 {\"Suggestions\":[{\"Kind\":\"判断\",\"Text\":\"...\",\"Reason\":\"...\",\"Sources\":[\"1\"],\"Replaces\":null}]}\n"+
             JsonSerializer.Serialize(new{d.Name,d.Goal,d.Acceptance,notes},JsonOptions)+"\n";
         var selected=new List<Hit>();
-        bool restrict=d.Materials.Count>0 || w.Directions.Count(x=>x.Projects.Contains(project))>1;
+        bool restrict=d.Materials.Count>0 || (d.LinkedTopicId==null && w.Directions.Count(x=>x.LinkedTopicId==null && x.Projects.Contains(project))>1);
         var recent=scoped.Where(h=>(!restrict||d.Materials.Contains(h.Entry.Id))&&!w.Reviewed.Contains(d.Id+h.Entry.Id)
             && !w.Forgotten.Contains(h.Entry.Id)).OrderByDescending(h=>h.Entry.Time).ToArray();
         var lines=new List<string>();

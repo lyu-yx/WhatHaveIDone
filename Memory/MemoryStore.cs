@@ -20,14 +20,21 @@ internal sealed class MemoryStore(string root)
     public bool ReadOnly { get; private set; }
     public string? Warning { get; private set; }
 
-    private static T WithCrossProcessLock<T>(Func<T> action)
+    internal TimeSpan LockTimeout { get; init; } = TimeSpan.FromSeconds(4);
+
+    private T WithCrossProcessLock<T>(Func<T> action, T onTimeout)
     {
         using var mutex = new Mutex(false, StoreMutexName);
         bool acquired = false;
         try
         {
-            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(4)); }
+            try { acquired = mutex.WaitOne(LockTimeout); }
             catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired)
+            {
+                Warning = "记忆库正被其他进程使用，请稍后重试。";
+                return onTimeout;
+            }
             return action();
         }
         finally
@@ -65,6 +72,8 @@ internal sealed class MemoryStore(string root)
             LegacyImporter.Validate(loaded);
             var excluded = Read<string[]>(Path.Combine(Folder, "excluded.json")) ?? [];
             loaded.Work.Forgotten.UnionWith(excluded);
+            loaded.Work.PreferenceIdeas.RemoveAll(p=>p.Sources.Any(loaded.Work.Forgotten.Contains));
+            loaded.Work.Preferences.RemoveAll(p=>p.EvidenceIds.Any(loaded.Work.Forgotten.Contains));
             loaded.Work.Notes.RemoveAll(n => n.Sources.Any(loaded.Work.Forgotten.Contains));
             loaded.Work.Pending.RemoveAll(n => n.Sources.Any(loaded.Work.Forgotten.Contains));
             version = m.Version;
@@ -73,7 +82,7 @@ internal sealed class MemoryStore(string root)
             return loaded;
         }
         catch { return null; }
-    });
+    }, (MemoryDocument?)null);
 
     private static T? Read<T>(string path) where T:class
     {
@@ -94,7 +103,17 @@ internal sealed class MemoryStore(string root)
         if(found) throw new InvalidDataException("主文件和备份无法解析");
         return null;
     }
-    public MemoryDocument Open() => WithCrossProcessLock(() =>
+    public MemoryDocument Open()
+    {
+        ReadOnly = true;
+        return WithCrossProcessLock(() =>
+        {
+            ReadOnly = false;
+            return OpenLocked();
+        }, new MemoryDocument());
+    }
+
+    private MemoryDocument OpenLocked()
     {
         try
         {
@@ -113,6 +132,8 @@ internal sealed class MemoryStore(string root)
                     LegacyImporter.Validate(loaded);
                     var excluded=Read<string[]>(Path.Combine(Folder,"excluded.json"))??[];
                     loaded.Work.Forgotten.UnionWith(excluded);
+                    loaded.Work.PreferenceIdeas.RemoveAll(p=>p.Sources.Any(loaded.Work.Forgotten.Contains));
+                    loaded.Work.Preferences.RemoveAll(p=>p.EvidenceIds.Any(loaded.Work.Forgotten.Contains));
                     loaded.Work.Notes.RemoveAll(n=>n.Sources.Any(loaded.Work.Forgotten.Contains));
                     loaded.Work.Pending.RemoveAll(n=>n.Sources.Any(loaded.Work.Forgotten.Contains));
                     version=m.Version;
@@ -153,7 +174,7 @@ internal sealed class MemoryStore(string root)
             Warning="无法安全加载记忆，已停止写入。请检查数据与备份。"+e.GetType().Name;
             return new();
         }
-    });
+    }
     private void Copy<T>(string file) where T:class
     {
         var value=Read<T>(Path.Combine(root,file));
@@ -161,7 +182,7 @@ internal sealed class MemoryStore(string root)
     }
     public static MemoryDocument Clone(MemoryDocument m) =>
         JsonSerializer.Deserialize<MemoryDocument>(JsonSerializer.SerializeToUtf8Bytes(m))!;
-    public bool Save(MemoryDocument m) => WithCrossProcessLock(() => SaveUnlocked(m));
+    public bool Save(MemoryDocument m) => WithCrossProcessLock(() => SaveUnlocked(m), false);
 
     private bool SaveUnlocked(MemoryDocument m)
     {

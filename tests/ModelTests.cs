@@ -21,26 +21,28 @@ internal static class ModelTests
     {
         RequestBudget.Folder=Directory.CreateDirectory(Path.Combine(root,"models")).FullName;
         UserOptions.Current=new();
-        bool Run(Fake mock)
+        bool Run(Fake mock,string purpose="background-dream")
         {
             using var http=new HttpClient(mock);
             try
             {
                 _=GeminiClient.SendWithFallbackAsync<DreamEngine.Batch>("test","demo",0,1000,1,
-                    b=>b.Suggestions!=null,CancellationToken.None,"background-dream",http).GetAwaiter().GetResult();
+                    b=>b.Suggestions!=null,CancellationToken.None,purpose,http).GetAwaiter().GetResult();
                 return true;
             }
             catch(InvalidOperationException){return false;}
         }
         var first=new Fake(503,200);
-        check(Run(first)&&first.Sent==2,"A04 503 then 200");
+        check(Run(first,"dream")&&first.Sent==2,"A04 503 then 200");
         var exhausted=new Fake(503,503);
-        check(!Run(exhausted)&&exhausted.Sent==2,"R07 two attempts across models");
+        check(!Run(exhausted,"dream")&&exhausted.Sent==2,"R07 two attempts across models");
+        var noUpgrade=new Fake(503,200);
+        check(!Run(noUpgrade)&&noUpgrade.Sent==1&&noUpgrade.Endpoint!.Contains("flash-lite"),"background failure never upgrades model");
         var limited=new Fake(429);
         check(!Run(limited)&&limited.Sent==1,"A04 429 stops immediately");
         var paused=new Fake(200);
         check(!Run(paused)&&paused.Sent==0,"A04 cooldown prevents retry");
-        check(AtomicJson.Load<RequestBudget>(Path.Combine(RequestBudget.Folder,"usage.json"))!.Attempts==5,
+        check(AtomicJson.Load<RequestBudget>(Path.Combine(RequestBudget.Folder,"usage.json"))!.Attempts==2,
             "A04 actual HTTP sends counted");
         var folder=Directory.CreateDirectory(Path.Combine(root,"test-savings")).FullName;
         RequestBudget.Folder=folder;
@@ -52,6 +54,14 @@ internal static class ModelTests
         check(route.Endpoint!.Contains("gemini-3.5-flash-lite"),"background uses economical model");
         Call("manual");
         check(route.Endpoint!.Contains("gemini-4-hydrogen"),"manual retains primary model");
+        foreach(var kind in new[]{"background-dream","preference-dream"})
+        {
+            var cheap=new Fake(200);
+            using var local=new HttpClient(cheap);
+            GeminiClient.SendWithFallbackAsync<DreamEngine.Batch>("test","test",0,2000,1,
+                batch=>batch.Suggestions!=null,CancellationToken.None,kind,local).GetAwaiter().GetResult();
+            check(cheap.Endpoint!.Contains("gemini-3.5-flash-lite"),kind+" production route uses lite");
+        }
         var now=DateTimeOffset.Now;
         File.WriteAllText(Path.Combine(folder,"opening-"+now.ToString("yyyy-MM")+".json"),"8");
         bool stopped=false;

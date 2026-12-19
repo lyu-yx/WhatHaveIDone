@@ -198,10 +198,13 @@ internal static class PreferenceDistributor
     internal const string StartMarker = "<!-- WHATHAVEIDONE:L4-PREFERENCES:START -->";
     internal const string EndMarker = "<!-- WHATHAVEIDONE:L4-PREFERENCES:END -->";
 
+    internal static string Signature(IEnumerable<UserPreference> preferences) =>
+        EvidenceIndex.Hash(BuildMarkdownBlock(preferences));
+
     public static string BuildMarkdownBlock(IEnumerable<UserPreference> preferences)
     {
         var active = preferences
-            .Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.Title) && !string.IsNullOrWhiteSpace(p.Rule))
+            .Where(p => p.Visible)
             .OrderByDescending(p => p.Locked)
             .ThenBy(p => p.Category, StringComparer.Ordinal)
             .ThenByDescending(p => p.UpdatedAt)
@@ -224,7 +227,7 @@ internal static class PreferenceDistributor
                 {
                     var title = GeminiClient.RedactSecrets(p.Title).Trim();
                     var rule = GeminiClient.RedactSecrets(p.Rule).Trim();
-                    var src = string.IsNullOrWhiteSpace(p.Source) ? "本人" : p.Source.Trim();
+                    var src = string.IsNullOrWhiteSpace(p.Source) ? "本人" : GeminiClient.RedactSecrets(p.Source.Trim());
                     sb.AppendLine($"- **{title}**：{rule} _(来源：{src})_");
                 }
                 sb.AppendLine();
@@ -249,17 +252,21 @@ internal static class PreferenceDistributor
         string? codexMdPath,
         string? antigravityMdPath)
     {
-        var list = preferences.Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.Title) && !string.IsNullOrWhiteSpace(p.Rule)).ToList();
-        var block = BuildMarkdownBlock(list);
+        var list = preferences.Where(p => p.Visible).ToList();
+        string ForTarget(string path)
+        {
+            var remaining = list.Where(p=>!string.Equals(p.OriginFile,path,StringComparison.OrdinalIgnoreCase)).ToList();
+            return remaining.Count==0 ? "" : BuildMarkdownBlock(remaining);
+        }
         var done = new List<string>();
 
-        bool claudeOk = !string.IsNullOrWhiteSpace(claudeMdPath) && UpsertMarkerBlock(claudeMdPath, block);
+        bool claudeOk = !string.IsNullOrWhiteSpace(claudeMdPath) && UpsertMarkerBlock(claudeMdPath, ForTarget(claudeMdPath));
         if (claudeOk) done.Add("Claude Code");
 
-        bool codexOk = !string.IsNullOrWhiteSpace(codexMdPath) && UpsertMarkerBlock(codexMdPath, block);
+        bool codexOk = !string.IsNullOrWhiteSpace(codexMdPath) && UpsertMarkerBlock(codexMdPath, ForTarget(codexMdPath));
         if (codexOk) done.Add("Codex");
 
-        bool agOk = !string.IsNullOrWhiteSpace(antigravityMdPath) && UpsertMarkerBlock(antigravityMdPath, block);
+        bool agOk = !string.IsNullOrWhiteSpace(antigravityMdPath) && UpsertMarkerBlock(antigravityMdPath, ForTarget(antigravityMdPath));
         if (agOk) done.Add("Antigravity");
 
         var summary = done.Count > 0
@@ -268,43 +275,51 @@ internal static class PreferenceDistributor
         return new PreferenceDistributeReport(claudeOk, codexOk, agOk, list.Count, summary);
     }
 
+    internal static bool TryStrip(string text, out string clean)
+    {
+        clean = text;
+        int start=text.IndexOf(StartMarker,StringComparison.Ordinal);
+        int end=text.IndexOf(EndMarker,StringComparison.Ordinal);
+        if (start<0 && end<0) return true;
+        if (start<0 || end<start || start!=text.LastIndexOf(StartMarker,StringComparison.Ordinal)
+            || end!=text.LastIndexOf(EndMarker,StringComparison.Ordinal)) return false;
+        clean=text.Remove(start,end+EndMarker.Length-start);
+        return true;
+    }
+
     private static bool UpsertMarkerBlock(string path, string block)
     {
         try
         {
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
-            var existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
-            var rx = new Regex(
-                Regex.Escape(StartMarker) + @"[\s\S]*?" + Regex.Escape(EndMarker),
-                RegexOptions.CultureInvariant);
-
-            string updated;
-            if (rx.IsMatch(existing))
+            if (!TryStrip(block,out _)) return false;
+            bool exists=File.Exists(path);
+            if(!exists && block.Length==0)return true;
+            var bytes=exists?File.ReadAllBytes(path):Array.Empty<byte>();
+            bool bom=bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
+            var encoding=new UTF8Encoding(bom,true);
+            string original=encoding.GetString(bytes.AsSpan(bom?3:0));
+            if(original.Contains('\0')||!TryStrip(original,out var stripped))return false;
+            string nl=original.Contains("\r\n")?"\r\n":"\n";
+            block=block.ReplaceLineEndings(nl);
+            int start=original.IndexOf(StartMarker,StringComparison.Ordinal);
+            string updated=start>=0?stripped.Insert(start,block):
+                block.Length==0?original:original+(original.Length==0||original.EndsWith('\n')?"":nl)+block+nl;
+            if(updated==original)return true;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
             {
-                updated = rx.Replace(existing, block);
+                File.WriteAllText(temp,updated,encoding);
+                if(exists)
+                {
+                    if(!File.ReadAllBytes(path).SequenceEqual(bytes))return false;
+                    File.Replace(temp,path,path+".whid.bak");
+                }
+                else File.Move(temp,path);
+                return true;
             }
-            else
-            {
-                var sep = string.IsNullOrWhiteSpace(existing)
-                    ? ""
-                    : existing.EndsWith("\n\n", StringComparison.Ordinal) ? ""
-                    : existing.EndsWith('\n') ? "\n" : "\n\n";
-                updated = existing + sep + block + Environment.NewLine;
-            }
-
-            var tmp = path + ".whid.tmp";
-            File.WriteAllText(tmp, updated, new UTF8Encoding(false));
-            if (File.Exists(path))
-                File.Replace(tmp, path, path + ".whid.bak");
-            else
-                File.Move(tmp, path);
-            return true;
+            finally { if(File.Exists(temp))File.Delete(temp); }
         }
-        catch
-        {
-            return false;
-        }
+        catch (Exception) { return false; }
     }
 }

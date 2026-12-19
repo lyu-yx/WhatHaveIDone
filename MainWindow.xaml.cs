@@ -119,6 +119,7 @@ public partial class MainWindow : Window
 
     internal MainWindow(string? dataDirectory)
     {
+        _liveSources = dataDirectory is null;
         DataDir = dataDirectory ?? IOPath.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone");
         _suppressEvents = true;

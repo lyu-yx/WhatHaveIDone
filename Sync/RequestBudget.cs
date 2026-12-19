@@ -24,6 +24,8 @@ internal sealed class RequestBudget
             if(b.Day!=now.LocalDateTime.ToString("yyyy-MM-dd"))
             {b.Day=now.LocalDateTime.ToString("yyyy-MM-dd");b.Attempts=b.Estimated=0;}
             bool background=purpose is "auto" or "background-dream";
+            if(purpose=="preference-dream" && now<b.RetryAt)
+                throw new InvalidOperationException("整理请求仍在冷却期");
             if(background)
             {
                 int estimate=chars+maxOut;

@@ -69,8 +69,17 @@ public partial class MainWindow
                     if(!coreUpdated||SaveMemory())foreach(var t in changedSources)_indexedCore[t.File]=new(t);
                 }
             }
+            if (!_store.ReadOnly && !_isModalDialogOpen && SceneSyncEngine.Sync(_memory))
+                coreUpdated = SaveMemory();
             _sessions = result.Sessions.ToList();
             _agentStatuses = result.AgentStatuses.ToList();
+            if (_liveSources && !_store.ReadOnly && !_isModalDialogOpen && DateTime.UtcNow >= _nextNativeCheck)
+            {
+                _nextNativeCheck = DateTime.UtcNow.AddMinutes(10);
+                var scan = await ReadNativeAsync();
+                if (_isExiting) return false;
+                if (!_isModalDialogOpen) CheckNativeChanges(scan);
+            }
 
             if (result.Changes.Count > 0)
                 _lastSessionChangeTime = DateTime.Now;
@@ -247,6 +256,7 @@ public partial class MainWindow
             CoverageLedger.Record(next,prepared);
             CoreDigest.Record(next.Work,prepared.ProcessedItems.SelectMany(i=>i.DeltaMessages).ToArray(),result.Patch.Digests);
             if(scopeWindow!=null) next.SyncedSessions=_memory.SyncedSessions;
+            SceneSyncEngine.Sync(next);
             if(!_store.Save(next)) throw new IOException(_store.Warning);
             _memory=next;
 

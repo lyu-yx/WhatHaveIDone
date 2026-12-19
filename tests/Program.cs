@@ -29,6 +29,16 @@ internal static class Program
             Console.Write("ok");
             return;
         }
+        if(args.FirstOrDefault()=="--native-check")
+        {
+            var snapshot=new MemoryStore(args[1]).ReloadLatest()??throw new InvalidDataException();
+            var scan=AgentMemoryImporter.Scan(args[2],Path.Combine(args[1],"cage_mirror"),["Claude Code","Codex","Antigravity"]);
+            SceneSyncEngine.Sync(snapshot);
+            Console.WriteLine($"scenes={snapshot.Work.Directions.Count}, cards={CoreDigest.Build(snapshot.Work,snapshot.Work.Core).Count}");
+            foreach(var g in scan.Rules.GroupBy(r=>r.Type)) Console.WriteLine($"{g.Key}={g.Count()}");
+            foreach(var pair in scan.Status) Console.WriteLine($"{pair.Key}={pair.Value}");
+            return;
+        }
         if(args.FirstOrDefault()=="--budget-check")
         {
             RequestBudget.Folder=args[1];
@@ -58,6 +68,7 @@ internal static class Program
             V4.CheckAll(dir.FullName,Check);
             ModelTests.Run(dir.FullName,Check);
             McpTests.Run(dir.FullName,Check);
+            FederationTests.Run(dir.FullName,Check);
             Layout(dir.FullName);
             Storage(dir.FullName);
             Console.WriteLine($"All {count} checks passed.");
@@ -233,6 +244,9 @@ internal static class Program
         Check(ReferenceEquals(original,ThemeManager.GetBrush("CardBgBrush")) && original.Color.A != oldAlpha, "live opacity");
         var data = new MemoryDocument { Topics = [new() { TopicId = "demo", Title = "示例项目", NextGoals =
             ["第一项目标","第二项目标","第三项目标","第四项目标","第五项目标"] }] };
+        data.Work.Preferences.Add(new UserPreference {Title="简洁中文",Rule="优先说明结论，保留数字和证据。",State=PreferenceState.ExitCandidate,ReviewReason="来源已移除"});
+        data.Work.Preferences.Add(new UserPreference {Title="历史条目",Rule="已过期的规则",State=PreferenceState.Retired});
+        SceneSyncEngine.Sync(data);
         AtomicJson.Save(Path.Combine(dir, "memory.json"), data);
         var sample=new MemoryDocument{Work=DigestTests.Example()};
         var detail = new DirectionWindow(sample.Work,new(),["Codex"],()=>{});
@@ -265,6 +279,9 @@ internal static class Program
         var window = new MainWindow(dir);
         typeof(MainWindow).GetField("_isLoaded", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
         var root = (FrameworkElement)window.Content;
+        var preview=AgentMemoryImporter.Scan(Path.Combine(dir,"test-profile"),null,["Claude Code"]);
+        typeof(MainWindow).GetField("_nativePreview", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,preview);
+        typeof(MainWindow).GetField("_pyramidCollapsed", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
         foreach (var width in new[] { 386, 468, 880 })
         {
             ThemeManager.Apply(app.Resources, width != 468, .78);
@@ -278,6 +295,13 @@ internal static class Program
                 root.UpdateLayout();
                 window.ContentHost.BeginAnimation(UIElement.OpacityProperty, null);
                 Capture(root, tab.Name + width, width);
+                if(tab==window.TabCoreMemory)
+                {
+                    var buttons=Children<Button>(window.ContentHost).Where(b=>b.Content is string label &&
+                        (label.Contains("确认导入")||label.Contains("整理记忆")||label.Contains("已退出偏好"))).ToArray();
+                    Check(buttons.Length==3&&buttons.All(b=>b.ActualWidth>0 &&
+                        b.TranslatePoint(new Point(0,0),root).X+b.ActualWidth<=width+1),$"federation controls fit {width}");
+                }
                 Check(window.ContentHost.Children.Count > 0, $"layout {width} {tab.Name}");
             }
         }

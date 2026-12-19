@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace WhatHaveIDone;
+
+internal static class SceneSyncEngine
+{
+    internal static bool Sync(MemoryDocument m)
+    {
+        var w = m.Work;
+        var changed = false;
+        var projects = w.Core.ToLookup(row => row.Session, StringComparer.OrdinalIgnoreCase);
+        foreach (var topic in m.Topics.Where(t=>!string.IsNullOrWhiteSpace(t.TopicId)))
+        {
+            if (w.DetachedTopics.Contains(topic.TopicId) ||
+                w.Merges.Any(x=>x.Source.LinkedTopicId==topic.TopicId) ||
+                w.Directions.Any(x=>x.LinkedTopicId==topic.TopicId)) continue;
+            w.Directions.Add(new Direction { LinkedTopicId=topic.TopicId, Name=topic.Title, Progress=topic.LastActivity });
+            changed=true;
+        }
+        foreach(var d in w.Directions.Where(x=>x.LinkedTopicId!=null))
+        {
+            var merged=w.Merges.FirstOrDefault(x=>x.Target==d.Id)?.Source.LinkedTopicId;
+            var topics=m.Topics.Where(t=>t.TopicId==d.LinkedTopicId||t.TopicId==merged).ToList();
+            if(topics.Count==0)
+            {
+                if(!d.Dormant){d.Dormant=true; d.Revision++; changed=true;}
+                continue;
+            }
+            var progress=topics.Max(t=>t.LastActivity);
+            var sessions=topics.SelectMany(t=>t.SessionIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var keys = sessions.SelectMany(id=>projects[id])
+                .Where(row=>!row.Sources.Any(w.Forgotten.Contains))
+                .Select(row=>w.ProjectAliases.GetValueOrDefault(row.Project,row.Project))
+                .Distinct().Order(StringComparer.Ordinal).ToList();
+            if (d.Dormant || !d.Sessions.SetEquals(sessions) || !d.Projects.SequenceEqual(keys) ||
+                d.Progress != progress)
+            {
+                d.Dormant = false;
+                d.Sessions = sessions;
+                d.Projects = keys;
+                d.Progress = progress;
+                d.Revision++;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    internal static bool Historical(MemoryDocument m, string session, DateTimeOffset now)
+    {
+        if (session == "local" || m.Topics.Any(t=>t.SessionIds.Contains(session))) return false;
+        var owners = m.ArchivedTopics.Where(t=>t.SessionIds.Contains(session)).ToArray();
+        return owners.Length>0 && owners.All(t=>t.ArchivedAt <= now.AddDays(-14));
+    }
+
+    internal static string Brief(MemoryDocument m, Direction d, bool local)
+    {
+        var w = m.Work;
+        var merged=w.Merges.FirstOrDefault(x=>x.Target==d.Id)?.Source.LinkedTopicId;
+        var topics=m.Topics.Concat(m.ArchivedTopics).Where(t=>t.TopicId==d.LinkedTopicId||t.TopicId==merged);
+        var b = new StringBuilder($"# {d.Name}\n");
+        if (d.Goal.Length>0) b.AppendLine("目标 · "+d.Goal);
+        if (d.Acceptance.Length>0) b.AppendLine("验收 · "+d.Acceptance);
+        foreach (var topic in topics)
+        {
+            b.AppendLine(topic.ContextSummary);
+            foreach (var result in topic.DoneItems.Take(5)) b.AppendLine("已完成 · "+result);
+            foreach (var goal in topic.NextGoals.Take(5)) b.AppendLine("下一步 · "+goal);
+        }
+        var facts = w.Facts.Where(f=>f.DirectionId==d.Id && (local || f.Shared)).ToArray();
+        foreach (var f in facts) b.AppendLine($"[{f.Kind} · {f.Source}] {f.Title} · {f.Text}");
+        var notes = w.Notes.Where(n=>n.DirectionId==d.Id && !n.Revoked && !n.Sources.Any(w.Forgotten.Contains)).ToList();
+        foreach (var n in notes.Where(n=>!notes.Any(x=>x.Replaces==n.Id)).OrderByDescending(n=>n.Locked))
+            b.AppendLine($"[{(n.Locked?"锁定 · ":"")}{n.Kind}] {n.Text}");
+        foreach (var item in d.Items.Where(x=>x.State is not ("已完成" or "已放弃")))
+            b.AppendLine(item.State+" · "+item.Text);
+        foreach (var card in CoreDigest.Build(w,w.Core.Where(x=>d.Sessions.Contains(x.Session))).Take(5))
+            b.AppendLine($"任务 · {card.Content.Title} · {card.Content.Conclusion} ({card.Row.Session})");
+        foreach(var id in d.Sessions.Take(5))b.AppendLine("会话 · "+id);
+        var text = DisclosureFilter.Clean(b.ToString());
+        if (d.CurrentCopy!=null && facts.Any(f=>f.Path==d.CurrentCopy))
+            text += "\n当前副本 · "+GeminiClient.RedactSecrets(d.CurrentCopy);
+        return text.Trim();
+    }
+}

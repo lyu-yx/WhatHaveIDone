@@ -11,7 +11,7 @@ internal static class ChangeValidator
             ||p.Text.Length>1200||p.Sources is not {Length:>0}||w.Dismissed.Contains(p.Key))return false;
         if(p.Replaces!=null && !w.Notes.Any(n=>n.Id==p.Replaces && !n.Revoked && !n.Locked &&
             n.DirectionId==p.DirectionId && n.Project==p.Project && !w.Notes.Any(x=>x.Replaces==n.Id&&!x.Revoked))) return false;
-        var pool=hits.Where(h=>h.Source.Project==p.Project).ToLookup(h=>h.Entry.Id);
+        var pool=hits.Where(h=>h.Source.Project==p.Project && (d.LinkedTopicId==null || d.Sessions.Contains(h.Source.Session))).ToLookup(h=>h.Entry.Id);
         return p.Sources.All(id=>pool[id].Any(h=>h.Verified()));
     }
     public static void Apply(Workspace w,Proposal p,IEnumerable<Hit> hits)

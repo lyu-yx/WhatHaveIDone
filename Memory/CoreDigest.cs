@@ -65,7 +65,8 @@ internal static class CoreDigest
             return new(title.Length>1?title:"文件保存",result,extra??"","交付记录");
         }
         if(x.Intent=="已找到")return new(title.Length>1?title:"查找结果","已找到目标，检索结束","","本人确认");
-        if(x.Intent=="决定偏好" && !Regex.IsMatch(query,@"[?？]|考虑|也许|可能|暂时|是否|建议"))
+        if(x.Intent=="决定偏好" && Regex.IsMatch(query,"以后|今后|每次|始终|默认|一律|不要再|请记住|我的偏好|我决定|一直|优先|必须")
+            && !Regex.IsMatch(query,@"[?？]|考虑|也许|可能|暂时|是否|建议"))
         {
             var decision=Regex.Replace(Clean(query),@"^(我决定|请记住|我的偏好是|我希望)[：， ]*","");
             if(decision.Length is >=4 and <=76)return new(query.Contains("决定")?"已作选择":"使用偏好",decision,"","本人表述");
@@ -73,7 +74,11 @@ internal static class CoreDigest
         if(title.Length<3 || Noise.IsMatch(title) || string.IsNullOrWhiteSpace(x.Outcome))return null;
         if(x.Intent=="取消或收口" && query.Length<=45 && Regex.IsMatch(query,@"^(取消|不用再|停止|先别)"))
             return new("已调整范围",Clean(query),"","本人表述");
-        var answer=sentences.FirstOrDefault(s=>Signal.IsMatch(s));
+        // A one-off edit is useful later only if there is a concrete result to recover.
+        bool transient=x.Intent is "执行请求" or "决定偏好" &&
+            Regex.IsMatch(query,@"我希望|改几个字|改一下|增加.{0,10}按钮|备份一下|^P\d+");
+        var answer=sentences.FirstOrDefault(s=>Signal.IsMatch(s)&&(!transient||
+            Regex.IsMatch(s,@"原因|导致|校验|验证|测试|回归|通过|失败|归档|已保存|已发布|已生成|已修复|无法|[\d.]+%")));
         if(Regex.IsMatch(x.Outcome,"保存失败|无法保存|未能保存|校验失败|尚未保存"))
         {
             answer=sentences.FirstOrDefault(s=>Regex.IsMatch(s,"保存失败|无法保存|未能保存|校验失败|尚未保存"));

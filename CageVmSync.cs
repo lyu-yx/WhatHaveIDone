@@ -37,7 +37,7 @@ internal static class CageVmSync
     private static DateTime _lastRemotePoll = DateTime.MinValue;
     private static readonly Dictionary<string, long> LastOfflineDiskTicks = new(StringComparer.OrdinalIgnoreCase);
 
-    private static string MirrorRoot => Path.Combine(
+    internal static string MirrorRoot => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "WhatHaveIDone",
         "cage_mirror");
@@ -286,7 +286,7 @@ internal static class CageVmSync
         if (string.IsNullOrWhiteSpace(vm.HostAlias)) return;
 
         // Scans /home/*/.claude/projects, /home/*/.local/share/workbench/claude-accounts/*/config/projects, and /home/*/.local/share/cage/...
-        const string listCmd = "find /home -maxdepth 8 -type f -path '*/projects/*.jsonl' ! -path '*/subagents/*' -printf '%T@\\t%s\\t%p\\n' 2>/dev/null | head -n 180";
+        const string listCmd = "find /home -maxdepth 12 -type f \\( -path '*/projects/*.jsonl' -o -path '*/projects/*/memory/*.md' \\) ! -path '*/subagents/*' -printf '%T@\\t%s\\t%p\\n' 2>/dev/null | head -n 180";
         var listing = RunSshText(sshExe, vm, listCmd, timeoutMs: 3500);
         if (string.IsNullOrWhiteSpace(listing)) return;
 
@@ -305,14 +305,17 @@ internal static class CageVmSync
                 continue;
 
             var remotePath = cols[2].Trim();
-            if (!remotePath.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) continue;
+            bool markdown = IsMemoryFile(remotePath);
+            if (markdown && remoteSize > 256000) continue;
+            if (!markdown && !remotePath.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) continue;
 
             var localFile = BuildLocalMirrorPath(vmMirrorDir, remotePath);
             var fi = new FileInfo(localFile);
             long localSize = fi.Exists ? fi.Length : 0;
-            if (localSize == remoteSize) continue;
+            if (localSize == remoteSize && (!markdown ||
+                new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeSeconds() == (long)mtimeUnix)) continue;
 
-            long startByteOneBased = (localSize > 0 && remoteSize > localSize) ? localSize + 1 : 1;
+            long startByteOneBased = (!markdown && localSize > 0 && remoteSize > localSize) ? localSize + 1 : 1;
             var escapedRemote = remotePath.Replace("'", "'\\''");
             var fetchCmd = startByteOneBased > 1
                 ? $"tail -c +{startByteOneBased} '{escapedRemote}' 2>/dev/null"
@@ -416,7 +419,9 @@ internal static class CageVmSync
                 Directory.CreateDirectory(vmMirrorDir);
                 var localFile = BuildLocalMirrorPath(vmMirrorDir, entry.FullPath);
                 var localFi = new FileInfo(localFile);
-                if (localFi.Exists && localFi.Length == entry.Size) continue;
+                if (IsMemoryFile(entry.FullPath) && entry.Size > 256000) continue;
+                if (localFi.Exists && localFi.Length == entry.Size && (!IsMemoryFile(entry.FullPath)
+                    || new DateTimeOffset(localFi.LastWriteTimeUtc).ToUnixTimeSeconds()==entry.MtimeUnix)) continue;
 
                 var data = reader.ReadFileBytes(entry.InodeNumber, (int)Math.Min(entry.Size, 40_000_000));
                 if (data.Length > 0)
@@ -433,8 +438,21 @@ internal static class CageVmSync
         catch { }
     }
 
-    private static string BuildLocalMirrorPath(string vmMirrorDir, string remotePath)
+    private static bool IsMemoryFile(string path) =>
+        path.Contains("/memory/",StringComparison.Ordinal) &&
+        path.EndsWith(".md",StringComparison.OrdinalIgnoreCase) &&
+        !path.EndsWith("/MEMORY.md",StringComparison.OrdinalIgnoreCase);
+
+    internal static string BuildLocalMirrorPath(string vmMirrorDir, string remotePath)
     {
+        if (IsMemoryFile(remotePath))
+        {
+            var parent = Path.GetDirectoryName(Path.GetDirectoryName(remotePath))!;
+            var folder = Path.Combine(vmMirrorDir,SanitizeSegment(Path.GetFileName(parent)), "memory");
+            Directory.CreateDirectory(folder);
+            var suffix = EvidenceIndex.Hash(remotePath)[..12];
+            return Path.Combine(folder, SanitizeSegment(Path.GetFileNameWithoutExtension(remotePath)) + "-" + suffix + ".md");
+        }
         var remoteProjectDir = Path.GetFileName(Path.GetDirectoryName(remotePath.Replace('/', '\\')) ?? "cage-project");
         var pathHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(remotePath)))[..8].ToLowerInvariant();
         var localProjectDir = Path.Combine(vmMirrorDir, SanitizeSegment(remoteProjectDir));
@@ -680,7 +698,7 @@ internal static class CageVmSync
                 {
                     WalkJsonlRecursive(ino, full, depth + 1, hits);
                 }
-                else if (name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+                else if (name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) || (ft==1 && IsMemoryFile(full)))
                 {
                     var inodeBuf = ReadInode(ino);
                     long sz = InodeSize(inodeBuf);

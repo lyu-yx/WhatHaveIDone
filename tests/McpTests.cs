@@ -64,7 +64,7 @@ internal static class McpTests
 
         var listResp = Call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         var tools = listResp["result"]?["tools"]?.AsArray();
-        check(tools is not null && tools.Count == 10, "mcp lists all 10 tools");
+        check(tools is not null && tools.Count == 11, "mcp lists all 11 tools");
 
         // 2. get_current_focus & list_topics
         var focusResp = Call("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_current_focus","arguments":{}}}""");

@@ -22,7 +22,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        TaskScheduler.UnobservedTaskException += (_, args) => LogCrash(args.Exception);
+        CrashLog.Rotate(CrashPath);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogCrash(args.Exception);
+            args.SetObserved();
+        };
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -203,17 +208,10 @@ public partial class App : Application
         return exit;
     }
 
-    internal static void LogCrash(Exception ex)
-    {
-        try
-        {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone");
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "crash.log"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {GeminiClient.RedactSecrets(ex.ToString())}\n\n", Encoding.UTF8);
-        }
-        catch { }
-    }
+    private static string CrashPath => Path.Combine(Environment.GetFolderPath(
+        Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone", "crash.log");
+
+    internal static void LogCrash(Exception ex) => CrashLog.Write(CrashPath, ex);
 
     protected override void OnExit(ExitEventArgs e)
     {

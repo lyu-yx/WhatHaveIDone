@@ -267,12 +267,12 @@ internal static class GeminiClient
         return tree;
     }
 
-    internal static async Task<DreamEngine.Batch> DreamAsync(string prompt,bool background,CancellationToken token)
+    internal static async Task<DreamEngine.Batch> DreamAsync(string prompt,bool background,CancellationToken token,bool preferences=false)
     {
         var key=LoadApiKey();
         if(string.IsNullOrWhiteSpace(key)||prompt.Length>6000) throw new InvalidOperationException("请检查密钥或整理长度");
         var (batch,_)=await SendWithFallbackAsync<DreamEngine.Batch>(key,prompt,0.15,2000,1,
-            b=>b.Suggestions!=null,token,background?"background-dream":"dream");
+            b=>b.Suggestions!=null,token,background?"background-dream":preferences?"preference-dream":"dream");
         return batch;
     }
 
@@ -290,7 +290,7 @@ internal static class GeminiClient
             }
         });
         var errors = new List<string>();
-        var route=purpose=="auto" ? new[]{"gemini-3.5-flash-lite"}
+        var route=purpose is "auto" or "background-dream" or "preference-dream" ? new[]{"gemini-3.5-flash-lite"}
             : Models.Take(purpose.EndsWith("dream") ? (maxOutputTokens>=2000 ? 1 : 2) : Models.Length);
         foreach (var model in route)
         {

@@ -155,6 +155,7 @@ public partial class MainWindow
 
     private bool SaveMemory()
     {
+        SceneSyncEngine.Sync(_memory);
         if (_store.Save(_memory)) return true;
         ShowStorageNotice(_store.Warning ?? "记忆只读");
         return false;
