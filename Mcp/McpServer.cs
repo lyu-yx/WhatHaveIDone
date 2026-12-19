@@ -151,8 +151,9 @@ internal static class McpServer
                 ["version"] = ServerVersion
             },
             ["instructions"] =
-                "WhatHaveIDone 是用户本机的跨 Agent 长期工作记忆与待办中枢（聚合 Claude Code、Cage、Codex、Antigravity）。" +
-                "开始新任务或需要承接其他 Agent 上下文时，可调用 get_current_focus / get_project_briefing / search_memory；" +
+                "WhatHaveIDone 是用户本机的四层跨 Agent 工作记忆与待办中枢（L4 个人偏好 → L3 场景共识 → L2 任务记忆 → L1 原始会话，聚合 Claude Code、Cage、Codex、Antigravity）。" +
+                "开始新任务或需要承接其他 Agent 上下文时，可调用 get_user_preferences / get_current_focus / get_project_briefing / search_memory；" +
+                "当你从对话中总结出用户稳定、跨项目的个人偏好或习惯时，可调用 upsert_user_preference 同步更新到 L4 个人偏好层；" +
                 "当你替用户完成了某项待办任务并验证通过后，可调用 complete_todo 主动在用户桌面悬浮窗上勾选完成。"
         });
     }
@@ -265,6 +266,35 @@ internal static class McpServer
                         ["pinToPriority"] = Prop("boolean", "是否同时置顶到「优先下一步」看板，默认 false")
                     },
                     ["required"] = new JsonArray("text")
+                }),
+
+            MakeToolDef(
+                "get_user_preferences",
+                "读取 L4 跨端个人偏好（用户在所有 Coding Agent 间共享的编码风格、工作习惯、工具与沟通偏好），支持按分类过滤。",
+                new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["category"] = Prop("string", "可选分类过滤：工作习惯 | 编码风格 | 工具与算力 | 沟通偏好"),
+                        ["includeDisabled"] = Prop("boolean", "是否包含已停用的偏好，默认 false")
+                    }
+                }),
+
+            MakeToolDef(
+                "upsert_user_preference",
+                "由 Agent 总结并回写/更新一条 L4 跨端个人偏好（会同步到桌面悬浮窗并可供其他 Agent 读取；已被用户锁定的条目不会被覆盖）。",
+                new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["title"] = Prop("string", "简明偏好标题（如：回复风格、GPU 算力默认策略）"),
+                        ["rule"] = Prop("string", "具体可执行的偏好规则说明"),
+                        ["category"] = Prop("string", "分类：工作习惯 | 编码风格 | 工具与算力 | 沟通偏好，默认 工作习惯"),
+                        ["source"] = Prop("string", "总结来源 Agent 名称（如：Claude Code / Codex / Antigravity）")
+                    },
+                    ["required"] = new JsonArray("title", "rule")
                 })
         };
 
@@ -290,6 +320,8 @@ internal static class McpServer
             "complete_todo" => ToolCompleteTodo(dataDir, args),
             "reopen_todo" => ToolReopenTodo(dataDir, args),
             "add_todo" => ToolAddTodo(dataDir, args),
+            "get_user_preferences" => ToolGetUserPreferences(dataDir, args),
+            "upsert_user_preference" => ToolUpsertUserPreference(dataDir, args),
             _ => ($"Unknown tool: {name}", true)
         };
 
@@ -343,6 +375,18 @@ internal static class McpServer
                     doneCount = t.DoneItems.Count,
                     nextCount = t.NextGoals.Count,
                     sources = t.Sources
+                })
+                .ToArray(),
+            userPreferences = m.Work.Preferences
+                .Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.Title) && !string.IsNullOrWhiteSpace(p.Rule))
+                .OrderByDescending(p => p.Locked)
+                .ThenByDescending(p => p.UpdatedAt)
+                .Select(p => new
+                {
+                    category = string.IsNullOrWhiteSpace(p.Category) ? "工作习惯" : p.Category,
+                    title = SafeText(p.Title),
+                    rule = SafeText(p.Rule),
+                    source = string.IsNullOrWhiteSpace(p.Source) ? "本人" : p.Source
                 })
                 .ToArray(),
             archivedCount = m.ArchivedTopics.Count
@@ -794,6 +838,117 @@ internal static class McpServer
             category = effectiveCategory,
             pinnedToPriority = pinToPriority,
             message = "已成功添加待办并同步至 WhatHaveIDone 桌面悬浮窗。"
+        }, PrettyJson), false);
+    }
+
+    // ==================== L4 CROSS-AGENT PREFERENCE TOOLS ====================
+
+    private static (string Text, bool IsError) ToolGetUserPreferences(string dataDir, JsonObject args)
+    {
+        var category = args["category"]?.GetValue<string>()?.Trim() ?? "";
+        bool includeDisabled = args["includeDisabled"]?.GetValue<bool>() ?? false;
+
+        var store = new MemoryStore(dataDir);
+        var m = store.Open();
+
+        var items = m.Work.Preferences
+            .Where(p => (includeDisabled || p.Enabled)
+                        && !string.IsNullOrWhiteSpace(p.Title)
+                        && !string.IsNullOrWhiteSpace(p.Rule))
+            .Where(p => string.IsNullOrWhiteSpace(category)
+                        || string.Equals(p.Category, category, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(p => p.Locked)
+            .ThenByDescending(p => p.UpdatedAt)
+            .Select(p => new
+            {
+                id = p.Id,
+                category = string.IsNullOrWhiteSpace(p.Category) ? "工作习惯" : p.Category,
+                title = SafeText(p.Title),
+                rule = SafeText(p.Rule),
+                source = string.IsNullOrWhiteSpace(p.Source) ? "本人" : p.Source,
+                enabled = p.Enabled,
+                locked = p.Locked,
+                updatedAt = p.UpdatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm")
+            })
+            .ToArray();
+
+        var obj = new
+        {
+            layer = "L4 · 个人偏好",
+            count = items.Length,
+            preferences = items,
+            markdown = PreferenceDistributor.BuildMarkdownBlock(m.Work.Preferences)
+        };
+        return (JsonSerializer.Serialize(obj, PrettyJson), false);
+    }
+
+    private static (string Text, bool IsError) ToolUpsertUserPreference(string dataDir, JsonObject args)
+    {
+        var title = SafeText(args["title"]?.GetValue<string>());
+        var rule = SafeText(args["rule"]?.GetValue<string>());
+        var rawCat = args["category"]?.GetValue<string>()?.Trim() ?? "";
+        var rawSource = SafeText(args["source"]?.GetValue<string>());
+
+        if (title.Length < 2 || rule.Length < 4)
+            return ("请提供清晰的偏好标题（≥2字）与具体规则内容（≥4字）。", true);
+
+        string category = rawCat is "工作习惯" or "编码风格" or "工具与算力" or "沟通偏好"
+            ? rawCat
+            : "工作习惯";
+        string source = string.IsNullOrWhiteSpace(rawSource) ? "Agent 总结" : rawSource;
+
+        var store = new MemoryStore(dataDir);
+        var m = store.Open();
+        if (store.ReadOnly)
+            return ($"本地记忆当前处于只读保护模式，无法写入：{store.Warning}", true);
+
+        var existing = m.Work.Preferences.FirstOrDefault(p =>
+            string.Equals(p.Title.Trim(), title, StringComparison.OrdinalIgnoreCase));
+
+        string action;
+        if (existing is not null)
+        {
+            if (existing.Locked)
+                return ($"L4 偏好「{existing.Title}」已被用户锁定，无法被 Agent 覆盖。", true);
+            existing.Rule = rule;
+            existing.Category = category;
+            existing.Source = source;
+            existing.Enabled = true;
+            existing.UpdatedAt = DateTimeOffset.Now;
+            action = "updated";
+        }
+        else
+        {
+            existing = new UserPreference
+            {
+                Category = category,
+                Title = title,
+                Rule = rule,
+                Source = source,
+                Enabled = true,
+                Locked = false,
+                UpdatedAt = DateTimeOffset.Now
+            };
+            m.Work.Preferences.Insert(0, existing);
+            action = "created";
+        }
+
+        m.Work.Audit.Add($"{DateTime.Now:g} · MCP({source}) {(action == "created" ? "新增" : "更新")} L4 偏好：{title}");
+        m.UpdatedAt = DateTimeOffset.Now;
+
+        if (!store.Save(m))
+            return ($"保存失败：{store.Warning}", true);
+
+        MemoryStore.NotifyExternalChange();
+        return (JsonSerializer.Serialize(new
+        {
+            status = action,
+            id = existing.Id,
+            category = existing.Category,
+            title = existing.Title,
+            rule = existing.Rule,
+            source = existing.Source,
+            message = $"已{(action == "created" ? "收录" : "更新")}到 L4 个人偏好层并实时同步至桌面悬浮窗。"
         }, PrettyJson), false);
     }
 

@@ -23,6 +23,8 @@ internal sealed class Workspace
     public HashSet<string> Forgotten { get; set; } = [];
     public Dictionary<string,string> ProjectAliases { get; set; } = [];
     public List<DirectionMerge> Merges { get; set; } = [];
+    public List<UserPreference> Preferences { get; set; } = [];
+    public HashSet<string> DismissedPreferences { get; set; } = [];
     public void Join(Direction source, Direction target)
     {
         if(source.Id==target.Id || source.Projects.Count!=1 || !source.Projects.SequenceEqual(target.Projects)
@@ -106,3 +108,15 @@ internal sealed record Proposal(string Project,string DirectionId,int Revision,s
 }
 
 internal sealed record DirectionMerge(Direction Source,string Target,string[] Items,string[] Notes);
+
+internal sealed class UserPreference
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Category { get; set; } = "工作习惯"; // 工作习惯 | 编码风格 | 工具与算力 | 沟通偏好
+    public string Title { get; set; } = "";
+    public string Rule { get; set; } = "";
+    public string Source { get; set; } = "本人"; // 本人 | Claude Code | Codex | Antigravity | 自动归纳
+    public bool Enabled { get; set; } = true;
+    public bool Locked { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
+}

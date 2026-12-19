@@ -180,3 +180,131 @@ internal static class McpInstaller
         }
     }
 }
+
+internal sealed record PreferenceDistributeReport(
+    bool ClaudeUpdated,
+    bool CodexUpdated,
+    bool AntigravityUpdated,
+    int ActivePreferenceCount,
+    string Summary);
+
+/// <summary>
+/// Safely distributes L4 cross-agent user preferences into Claude Code (~/.claude/CLAUDE.md),
+/// Codex (~/.codex/AGENTS.md), and Antigravity (~/.gemini/GEMINI.md) using isolated marker comments
+/// so existing user rules outside the managed block are never modified.
+/// </summary>
+internal static class PreferenceDistributor
+{
+    internal const string StartMarker = "<!-- WHATHAVEIDONE:L4-PREFERENCES:START -->";
+    internal const string EndMarker = "<!-- WHATHAVEIDONE:L4-PREFERENCES:END -->";
+
+    public static string BuildMarkdownBlock(IEnumerable<UserPreference> preferences)
+    {
+        var active = preferences
+            .Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.Title) && !string.IsNullOrWhiteSpace(p.Rule))
+            .OrderByDescending(p => p.Locked)
+            .ThenBy(p => p.Category, StringComparer.Ordinal)
+            .ThenByDescending(p => p.UpdatedAt)
+            .ToList();
+
+        var sb = new StringBuilder();
+        sb.AppendLine(StartMarker);
+        sb.AppendLine("## L4 个人跨端偏好（由 WhatHaveIDone 同步，各 Agent 可通过 MCP 双向更新）");
+        sb.AppendLine();
+        if (active.Count == 0)
+        {
+            sb.AppendLine("- 暂未配置启用中的个人偏好。发现稳定跨项目偏好时，可调用 `upsert_user_preference` 回写。");
+        }
+        else
+        {
+            foreach (var grp in active.GroupBy(p => string.IsNullOrWhiteSpace(p.Category) ? "工作习惯" : p.Category))
+            {
+                sb.AppendLine($"### {grp.Key}");
+                foreach (var p in grp)
+                {
+                    var title = GeminiClient.RedactSecrets(p.Title).Trim();
+                    var rule = GeminiClient.RedactSecrets(p.Rule).Trim();
+                    var src = string.IsNullOrWhiteSpace(p.Source) ? "本人" : p.Source.Trim();
+                    sb.AppendLine($"- **{title}**：{rule} _(来源：{src})_");
+                }
+                sb.AppendLine();
+            }
+        }
+        sb.AppendLine(EndMarker);
+        return sb.ToString().TrimEnd();
+    }
+
+    public static PreferenceDistributeReport DistributeAll(IEnumerable<UserPreference> preferences)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var claudeMd = Path.Combine(home, ".claude", "CLAUDE.md");
+        var codexMd = Path.Combine(home, ".codex", "AGENTS.md");
+        var geminiMd = Path.Combine(home, ".gemini", "GEMINI.md");
+        return DistributeToPaths(preferences, claudeMd, codexMd, geminiMd);
+    }
+
+    internal static PreferenceDistributeReport DistributeToPaths(
+        IEnumerable<UserPreference> preferences,
+        string? claudeMdPath,
+        string? codexMdPath,
+        string? antigravityMdPath)
+    {
+        var list = preferences.Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.Title) && !string.IsNullOrWhiteSpace(p.Rule)).ToList();
+        var block = BuildMarkdownBlock(list);
+        var done = new List<string>();
+
+        bool claudeOk = !string.IsNullOrWhiteSpace(claudeMdPath) && UpsertMarkerBlock(claudeMdPath, block);
+        if (claudeOk) done.Add("Claude Code");
+
+        bool codexOk = !string.IsNullOrWhiteSpace(codexMdPath) && UpsertMarkerBlock(codexMdPath, block);
+        if (codexOk) done.Add("Codex");
+
+        bool agOk = !string.IsNullOrWhiteSpace(antigravityMdPath) && UpsertMarkerBlock(antigravityMdPath, block);
+        if (agOk) done.Add("Antigravity");
+
+        var summary = done.Count > 0
+            ? $"已分发 {list.Count} 条 L4 个人偏好至：{string.Join(" / ", done)}"
+            : "未找到可写入的 Agent 规则文件";
+        return new PreferenceDistributeReport(claudeOk, codexOk, agOk, list.Count, summary);
+    }
+
+    private static bool UpsertMarkerBlock(string path, string block)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+            var existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+            var rx = new Regex(
+                Regex.Escape(StartMarker) + @"[\s\S]*?" + Regex.Escape(EndMarker),
+                RegexOptions.CultureInvariant);
+
+            string updated;
+            if (rx.IsMatch(existing))
+            {
+                updated = rx.Replace(existing, block);
+            }
+            else
+            {
+                var sep = string.IsNullOrWhiteSpace(existing)
+                    ? ""
+                    : existing.EndsWith("\n\n", StringComparison.Ordinal) ? ""
+                    : existing.EndsWith('\n') ? "\n" : "\n\n";
+                updated = existing + sep + block + Environment.NewLine;
+            }
+
+            var tmp = path + ".whid.tmp";
+            File.WriteAllText(tmp, updated, new UTF8Encoding(false));
+            if (File.Exists(path))
+                File.Replace(tmp, path, path + ".whid.bak");
+            else
+                File.Move(tmp, path);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
