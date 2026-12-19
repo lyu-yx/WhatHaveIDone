@@ -43,6 +43,7 @@ public partial class MainWindow
 
         _slideAnimTimer.Stop();
         _slideGeneration++;
+        HideHairlineWindow();
         WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
         _shellSlideTransform.X = 0;
         RootShell.Opacity = 1.0;
@@ -255,6 +256,7 @@ public partial class MainWindow
         else
         {
             _isDockCollapsed = false;
+            HideHairlineWindow();
             WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
             _shellSlideTransform.X = 0;
             RestoreExpandedShellVisuals();
@@ -296,6 +298,7 @@ public partial class MainWindow
         int expandedXPx = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
 
         _isDockCollapsed = false;
+        HideHairlineWindow();
         RestoreExpandedShellVisuals();
         UpdateTaskbarVisibility();
 
@@ -375,22 +378,21 @@ public partial class MainWindow
             if (gen != _slideGeneration || !_isDockCollapsed) return;
             _shellSlideTransform.X = 0;
             ExpandedMainGrid.Visibility = Visibility.Collapsed;
+            CollapsedHairlineStrip.Visibility = Visibility.Collapsed;
             MainWindowChrome.ResizeBorderThickness = new Thickness(0);
 
+            // Always cloak and park the main Acrylic SingleBorderWindow strictly inside its owning monitor:
+            // eliminates Win32 SM_CXMINTRACK minimum width bugs, ghost 'x' caption buttons, and blank-panel flashes!
+            RootShell.Opacity = 0.0;
+            RootShell.IsHitTestVisible = false;
+            int parkInsideX = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
+            WindowBackdropHelper.SetWindowBoundsPhysical(this, parkInsideX, topPx, wPx, hPx);
+            WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: true);
+
             if (fullHide)
-            {
-                CollapsedHairlineStrip.Visibility = Visibility.Collapsed;
-                RootShell.Opacity = 0.0;
-                RootShell.IsHitTestVisible = false;
-                // Park strictly inside owning monitor AND cloak HWND in DWM so ZERO ghost Acrylic ever appears on Monitor 2!
-                int parkInsideX = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
-                WindowBackdropHelper.MoveWindowPhysical(this, parkInsideX, topPx);
-                WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: true);
-            }
+                HideHairlineWindow();
             else
-            {
-                EnforceHairlineCollapsedBounds(mon, topPx, hPx);
-            }
+                ShowHairlineWindow(mon, topPx, hPx);
         }
 
         if (!animate)
@@ -413,11 +415,137 @@ public partial class MainWindow
         }
     }
 
+    private Window? _hairlineWindow;
+    private Border? _hairlineBarVisual;
+    private bool _isDraggingHairlineWindow;
+    private bool _hairlineWindowMoved;
+
+    private void EnsureHairlineWindow()
+    {
+        if (_hairlineWindow is not null) return;
+
+        _hairlineBarVisual = new Border
+        {
+            Width = 3,
+            Margin = new Thickness(0, 36, 0, 36),
+            CornerRadius = new CornerRadius(1.5),
+            Opacity = 0.80,
+            Background = (Brush)FindResource("AccentBrush")
+        };
+
+        var hitSurface = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+            Cursor = Cursors.Hand,
+            Child = _hairlineBarVisual
+        };
+
+        hitSurface.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_hairlineWindow is null) return;
+            if (!WindowBackdropHelper.TryGetCursorPhysical(out var curPx)
+                || !WindowBackdropHelper.TryGetWindowRectPhysical(_hairlineWindow, out var rectPx))
+                return;
+            _isDraggingHairlineWindow = true;
+            _hairlineWindowMoved = false;
+            _dragStartCursorPx = curPx;
+            _dragStartRectPx = rectPx;
+            hitSurface.CaptureMouse();
+            e.Handled = true;
+        };
+
+        hitSurface.MouseMove += (_, _) =>
+        {
+            if (!_isDraggingHairlineWindow || _hairlineWindow is null) return;
+            if (!WindowBackdropHelper.TryGetCursorPhysical(out var curPx)) return;
+            int dy = curPx.Y - _dragStartCursorPx.Y;
+            if (Math.Abs(dy) > 5) _hairlineWindowMoved = true;
+            var mon = WindowBackdropHelper.GetMonitorForWindowPhysical(this, _settings.DockedMonitorDevice);
+            var wa = mon.WorkAreaPx;
+            int newTop = Math.Clamp(_dragStartRectPx.Top + dy, wa.Top + 8, Math.Max(wa.Top + 8, wa.Bottom - 160));
+            WindowBackdropHelper.MoveWindowPhysical(_hairlineWindow, _dragStartRectPx.Left, newTop);
+            WindowBackdropHelper.MoveWindowPhysical(this, _settings.DockSide == "Right" ? wa.Right - GetTargetExpandedSizePx(mon).WidthPx : wa.Left, newTop);
+        };
+
+        hitSurface.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!_isDraggingHairlineWindow) return;
+            _isDraggingHairlineWindow = false;
+            hitSurface.ReleaseMouseCapture();
+            if (!_hairlineWindowMoved)
+                ExpandDockedSidebar(animate: true);
+            else
+            {
+                SaveWindowGeometry();
+                SaveSettings();
+            }
+        };
+
+        _hairlineWindow = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Topmost = true,
+            Width = 6,
+            Height = 400,
+            Content = hitSurface
+        };
+    }
+
+    private void ShowHairlineWindow(PhysicalMonitorInfo mon, int topPx, int hPx)
+    {
+        EnsureHairlineWindow();
+        if (_hairlineWindow is null || _hairlineBarVisual is null) return;
+
+        bool right = _settings.DockSide == "Right";
+        _hairlineBarVisual.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        _hairlineBarVisual.Background = _isUpdating
+            ? (Brush)FindResource("AccentBrush")
+            : _pendingWork.UnsyncedSessionCount > 0
+                ? (Brush)FindResource("StatusWarnBrush")
+                : (Brush)FindResource("AccentBrush");
+
+        int stripWPx = Math.Max(6, (int)Math.Round(6 * mon.Scale));
+        int stripX = right ? mon.WorkAreaPx.Right - stripWPx : mon.WorkAreaPx.Left;
+
+        if (!_hairlineWindow.IsVisible)
+            _hairlineWindow.Show();
+
+        WindowBackdropHelper.SetTaskbarPresence(_hairlineWindow, false);
+        WindowBackdropHelper.SetWindowBoundsPhysical(_hairlineWindow, stripX, topPx, stripWPx, hPx);
+        _hairlineWindow.Topmost = true;
+    }
+
+    internal void HideHairlineWindow()
+    {
+        try
+        {
+            if (_hairlineWindow is not null && _hairlineWindow.IsVisible)
+                _hairlineWindow.Hide();
+        }
+        catch { }
+    }
+
+    internal void CloseHairlineWindow()
+    {
+        try
+        {
+            _hairlineWindow?.Close();
+            _hairlineWindow = null;
+            _hairlineBarVisual = null;
+        }
+        catch { }
+    }
+
     private void EnforceHairlineCollapsedBounds(PhysicalMonitorInfo? monOverride = null, int? topOverridePx = null, int? heightOverridePx = null)
     {
         var mon = monOverride ?? WindowBackdropHelper.GetMonitorForWindowPhysical(this, _settings.DockedMonitorDevice);
         var wa = mon.WorkAreaPx;
-        var (_, defaultHPx) = GetTargetExpandedSizePx(mon);
+        var (wPx, defaultHPx) = GetTargetExpandedSizePx(mon);
         int hPx = heightOverridePx ?? defaultHPx;
         int topPx;
         if (topOverridePx.HasValue)
@@ -428,24 +556,14 @@ public partial class MainWindow
             topPx = Math.Clamp(curRect.Top, wa.Top + 10, Math.Max(wa.Top + 10, wa.Bottom - hPx - 10));
         }
 
-        int hairlinePx = Math.Max(4, (int)Math.Round(HairlineVisibleDip * mon.Scale));
-        int stripX = _settings.DockSide == "Right" ? wa.Right - hairlinePx : wa.Left;
-
-        WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
-        RootShell.Opacity = 1.0;
-        RootShell.IsHitTestVisible = true;
-        RootShell.BorderThickness = new Thickness(0);
-        RootShell.CornerRadius = new CornerRadius(2);
-        CollapsedHairlineStrip.HorizontalAlignment = _settings.DockSide == "Right"
-            ? HorizontalAlignment.Right
-            : HorizontalAlignment.Left;
-        CollapsedHairlineStrip.Visibility = Visibility.Visible;
+        int parkInsideX = _settings.DockSide == "Right" ? wa.Right - wPx : wa.Left;
         ExpandedMainGrid.Visibility = Visibility.Collapsed;
-        MainWindowChrome.ResizeBorderThickness = new Thickness(0);
-        ResizeMode = ResizeMode.NoResize;
-        MinWidth = HairlineVisibleDip;
-        Width = HairlineVisibleDip;
-        WindowBackdropHelper.SetWindowBoundsPhysical(this, stripX, topPx, hairlinePx, hPx);
+        CollapsedHairlineStrip.Visibility = Visibility.Collapsed;
+        RootShell.Opacity = 0.0;
+        RootShell.IsHitTestVisible = false;
+        WindowBackdropHelper.SetWindowBoundsPhysical(this, parkInsideX, topPx, wPx, hPx);
+        WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: true);
+        ShowHairlineWindow(mon, topPx, hPx);
     }
 
     private void RestoreExpandedShellVisuals()
@@ -682,10 +800,13 @@ public partial class MainWindow
 
     private void UpdateCollapsedHairlineVisual()
     {
-        HairlineGlowBar.Background = _isUpdating
+        var brush = _isUpdating
             ? (Brush)FindResource("AccentBrush")
             : _pendingWork.UnsyncedSessionCount > 0
                 ? (Brush)FindResource("StatusWarnBrush")
                 : (Brush)FindResource("AccentBrush");
+        HairlineGlowBar.Background = brush;
+        if (_hairlineBarVisual is not null)
+            _hairlineBarVisual.Background = brush;
     }
 }

@@ -347,19 +347,7 @@ public partial class MainWindow : Window
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!_isLoaded || _slideAnimTimer.IsEnabled) return;
-        if (_isDockCollapsed)
-        {
-            // Guard: prevent WPF layout passes or background sync from re-expanding a hairline-collapsed window into a blank full-width panel
-            if (!IsCompletelyHiddenStyle && ActualWidth > 28)
-            {
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (_isDockCollapsed && !IsCompletelyHiddenStyle && !_slideAnimTimer.IsEnabled && ActualWidth > 28)
-                        EnforceHairlineCollapsedBounds();
-                });
-            }
-            return;
-        }
+        if (_isDockCollapsed) return;
         if (ExpandedMainGrid.Visibility != Visibility.Visible)
             RestoreExpandedShellVisuals();
         UpdateHeaderLayout();
@@ -375,6 +363,7 @@ public partial class MainWindow : Window
     {
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        HideHairlineWindow();
         WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
         _shellSlideTransform.X = 0;
 
@@ -382,6 +371,7 @@ public partial class MainWindow : Window
             ExpandDockedSidebar(animate: true);
         else
         {
+            RestoreExpandedShellVisuals();
             RootShell.Opacity = 1.0;
             RootShell.IsHitTestVisible = true;
             EnsureWindowInsideAnyMonitorPhysical();
@@ -395,6 +385,7 @@ public partial class MainWindow : Window
 
     private void HideToSystemTray()
     {
+        HideHairlineWindow();
         WindowBackdropHelper.SetTaskbarPresence(this, false);
         Hide();
     }
@@ -415,6 +406,7 @@ public partial class MainWindow : Window
         SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
         WindowBackdropHelper.UnregisterGlobalToggleHotkey(this);
         WindowBackdropHelper.SetWindowCloakedForCollapse(this, cloaked: false);
+        CloseHairlineWindow();
         DisposeWatchers();
         _scanTimer.Stop();
         _evolveTimer.Stop();
