@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Win32;
 
 namespace WhatHaveIDone;
 
@@ -131,7 +130,7 @@ internal partial class DirectionWindow : Window
             Actions(("查看核心记忆",()=>{tab=7;coreProject=false;allInstructions=false;showRetired=false;Draw();}));return;}
         if(tab==6){Ideas(d);return;}
         if(tab==2){Dreams(d);return;}
-        if(tab==3){Export(d);return;}
+        if(tab==3){ShowProjectPreferences(d);return;}
         Label("方向名称",true);var name=Edit(d.Name);
         Label("目标或研究假设");var goal=Edit(d.Goal,60);
         Label("验收条件或下一项验证");var test=Edit(d.Acceptance,55);
@@ -226,20 +225,12 @@ internal partial class DirectionWindow : Window
             }));
         }
     }
-    private void Export(Direction d)
+    private void ShowProjectPreferences(Direction d)
     {
-        Label("交接预览 · 仅当前项目和方向",true);
-        Label("可直接修改下方内容。确认无敏感信息后再复制或保存。");
+        Label("项目偏好",true);
         var scope=Hits.ToLookup(x=>x.Entry.Id);
-        var box=Edit(ContextBuilder.Build(work,d,Project,n=>n.Sources.All(id=>scope[id].Any(h=>h.Verified()))),280);
-        var info=new TextBlock();Body.Children.Add(info);
-        void Count()=>info.Text=$"约 {Math.Ceiling(box.Text.Length/2.0)} Tokens（估算）"+(box.Text.Length>1600?" · 建议精简":"");
-        box.TextChanged+=(_,_)=>Count();Count();
-        string Text(){var t=DisclosureFilter.Clean(box.Text);if(t!=box.Text){box.Text=t;throw new InvalidOperationException("已重新脱敏，请复核后再试");}return t;}
-        Actions(("复制交接单",()=>{Clipboard.SetText(Text());Status.Text="已复制";}),("另存 Markdown",()=>{
-            var dialog=new SaveFileDialog{Filter="Markdown|*.md",FileName="PROJECT_MEMORY.md"};
-            if(dialog.ShowDialog(this)==true)File.WriteAllText(dialog.FileName,Text());
-        }));
+        Label(ContextBuilder.Build(work,d,Project,n=>n.Sources.All(id=>scope[id].Any(h=>h.Verified()))));
+        foreach(var f in work.Facts.Where(f=>f.DirectionId==d.Id)) Label(f.Text);
     }
     private void Dreams(Direction d)
     {
@@ -247,7 +238,7 @@ internal partial class DirectionWindow : Window
         Label(d.Materials.Count>0?$"仅整理已选择的 {d.Materials.Count} 条素材中的新内容。":
             work.Directions.Count(x=>x.Projects.Contains(Project))>1?"同一项目有多个方向。请在「查找证据」中给本方向添加素材。":
             "本方向未指定素材，将选取当前项目的新片段。也可以在「查找证据」里指定素材。");
-        Label("把本方向的资料交给 Gemini，生成当前判断、缺口和下一步。先预览，确认后消耗额度。草稿可直接读，采纳后才进入交接单。");
+        Label("把本方向的资料交给 Gemini，生成当前判断、缺口和下一步。先预览，确认后消耗额度。草稿可直接读，采纳后才写入项目。");
         Actions(("预览本轮请求",()=>{
             var draft=DreamEngine.Prepare(work,d,Project,Hits);
             if(draft==null){Status.Text="暂无可验证的新片段，或目标与笔记过长";return;}
@@ -313,7 +304,7 @@ internal partial class DirectionWindow : Window
         }
         Label("将不同工具的记录归入本项目",true);
         if(Project==""){Label("暂无项目");return;}
-        Label("仅可绑定没有独立方向的来源。绑定后，该来源可以用于当前项目的整理与交接。");
+        Label("仅可绑定没有独立方向的来源。绑定后，该来源可以用于当前项目的整理。");
         foreach(var group in EvidenceIndex.Snapshot(enabled).GroupBy(t=>t.Project))
         {
             string id=group.Key;

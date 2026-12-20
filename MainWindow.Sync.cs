@@ -75,10 +75,10 @@ public partial class MainWindow
             _agentStatuses = result.AgentStatuses.ToList();
             if (_liveSources && !_store.ReadOnly && !_isModalDialogOpen && DateTime.UtcNow >= _nextNativeCheck)
             {
-                _nextNativeCheck = DateTime.UtcNow.AddMinutes(10);
+                _nextNativeCheck = DateTime.UtcNow.AddMinutes(1);
                 var scan = await ReadNativeAsync();
                 if (_isExiting) return false;
-                if (!_isModalDialogOpen) CheckNativeChanges(scan);
+                if (!_isModalDialogOpen && enabled.SequenceEqual(EnabledSources())) coreUpdated |= CheckNativeChanges(scan);
             }
 
             if (result.Changes.Count > 0)
@@ -97,7 +97,7 @@ public partial class MainWindow
             }
 
             if (TabSessions.IsChecked == true) RenderSessionListItems();
-            else if (TabFocus.IsChecked == true && (_memory.Topics.Count == 0||coreUpdated))
+            else if ((TabFocus.IsChecked == true && (_memory.Topics.Count == 0||coreUpdated)) || (TabCoreMemory.IsChecked==true && coreUpdated))
                 RenderCurrentTab(animateFade: false);
 
             return true;
@@ -257,6 +257,8 @@ public partial class MainWindow
             CoreDigest.Record(next.Work,prepared.ProcessedItems.SelectMany(i=>i.DeltaMessages).ToArray(),result.Patch.Digests);
             if(scopeWindow!=null) next.SyncedSessions=_memory.SyncedSessions;
             SceneSyncEngine.Sync(next);
+            ProjectScope.RefreshRoots(next.Work,_sessions);
+            _nextNativeCheck=DateTime.MinValue;
             if(!_store.Save(next)) throw new IOException(_store.Warning);
             _memory=next;
 

@@ -12,6 +12,11 @@ internal static class ThemeManager
     public static void Apply(ResourceDictionary resources, bool dark, double glassOpacity, bool ultraDarkBackdrop = false)
     {
         IsDark = dark;
+        SetBrush(resources, "MemoryTagBrush", dark ? Color.FromRgb(42,61,78) : Color.FromRgb(237,242,245));
+        SetBrush(resources, "MemoryPaperBrush", dark ? Color.FromRgb(30,45,61) : Color.FromRgb(255,255,255));
+        SetBrush(resources, "MemoryLineBrush", dark ? Color.FromRgb(51,70,87) : Color.FromRgb(219,228,232));
+        SetBrush(resources, "MemoryMutedBrush", dark ? Color.FromRgb(177,192,202) : Color.FromRgb(82,102,113));
+        SetBrush(resources, "MemoryEdgeBrush", dark ? Color.FromRgb(74,120,121) : Color.FromRgb(155,199,196));
         IsUltraDark = dark && ultraDarkBackdrop;
 
         // Full 10% – 100% smooth glass translucency range
@@ -83,7 +88,6 @@ internal static class ThemeManager
                 (1.0, Color.FromRgb(38, 144, 188)));
             SetBrush(resources, "ActionTextBrush", Colors.White);
 
-            SetBrush(resources, "CloseHoverBrush", Color.FromArgb(196, 214, 72, 88));
             SetBrush(resources, "StatusOkBrush", Color.FromRgb(120, 208, 156));
             SetBrush(resources, "StatusWarnBrush", Color.FromRgb(228, 186, 108));
             SetBrush(resources, "StatusOffBrush", Color.FromRgb(122, 138, 160));
@@ -172,7 +176,6 @@ internal static class ThemeManager
                 (1.0, Color.FromRgb(26, 126, 172)));
             SetBrush(resources, "ActionTextBrush", Colors.White);
 
-            SetBrush(resources, "CloseHoverBrush", Color.FromArgb(210, 206, 56, 70));
             SetBrush(resources, "StatusOkBrush", Color.FromRgb(21, 128, 61));
             SetBrush(resources, "StatusWarnBrush", Color.FromRgb(161, 98, 7));
             SetBrush(resources, "StatusOffBrush", Color.FromRgb(100, 116, 139));

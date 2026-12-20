@@ -147,6 +147,51 @@ internal static class FederationTests
         File.WriteAllText(x.File,"edited");
         check(!DreamEngine.Decide(dream,dream.PreferenceIdeas.Last(),newDraft.Hits,true),"source change invalidates suggestions");
 
+        var scoped = new MemoryDocument();
+        var dw=scoped.Work;
+        var paper=new Direction {Name="论文",LinkedTopicId="p",Sessions=["one","common"]};
+        var code=new Direction {Name="工程",LinkedTopicId="q",Sessions=["two","common"]};
+        dw.Directions.AddRange([paper,code]);
+        SessionRecord Source(string id,string dir,string agent="Claude Code")=>
+            new(id,id,agent,"","",dir,Path.Combine(home,id+".jsonl"),default,default,1,1,false,"",[]);
+        var sources=new[]{Source("one",@"D:\paper"),Source("two",@"D:\paper-old"),Source("common",@"D:\fake","Antigravity")};
+        check(ProjectScope.RefreshRoots(dw,sources) && !ProjectScope.RefreshRoots(dw,sources),"honor native cwd, refresh idempotently");
+        check(ProjectScope.Resolve(dw,@"d:\PAPER\chapters",null,null).Single()==paper &&
+            ProjectScope.Resolve(dw,@"D:\paper-old",null,null).Single()==code &&
+            ProjectScope.Resolve(dw,@"D:\fake",null,null).Length==0,"no text-inferred root or sibling match");
+        check(ProjectScope.Resolve(dw,@"D:\paper",null,code.Id).Length==0,"conflicting selectors never broaden scope");
+        var input=new NativeScan();
+        input.Status["claude"]=ScanState.Complete;
+        input.Rules.Add(pref with {Key="claude:a",Type="feedback",Session="one",Text="PAPER_RULE"});
+        input.Rules.Add(pref with {Key="claude:b",Type="feedback",Session="two",Text="CODE_RULE"});
+        for(int i=0;i<15;i++)input.Rules.Add(pref with {Key="claude:global"+i,Text=new string('f',1500)+"EXCEPTION_"+i});
+        var imported=AgentMemoryImporter.AutoSync(scoped,input,sources);
+        check(imported.AddedL3==2 && imported.AddedL4==15 && !AgentMemoryImporter.AutoSync(scoped,input,sources).AnyChange,
+            "automatic project and personal preferences, rescan makes no edits");
+        dw.Facts.Add(new("private","1",paper.Id,"笔记","私有","SECRET_DRAFT","本人",null,false));
+        check(store.Save(scoped),"save isolated scope test data");
+        var payload=Call("get_current_focus","{\"cwd\":\"D:/paper/chapter\"}");
+        check(payload.Contains("PAPER_RULE")&&!payload.Contains("CODE_RULE")&&!payload.Contains("SECRET_DRAFT"),"MCP scoped preference isolation");
+        check(JsonNode.Parse(payload)!["userPreferences"]!.AsArray().Count==15 && payload.Contains("EXCEPTION_14"),"all preferences preserve long exceptions");
+        check(!Call("get_current_focus").Contains("PAPER_RULE") && !Call("get_project_briefing","{\"project\":\"论\"}").Contains("PAPER_RULE"),"no project body for index or partial name");
+        var setRule=Call("upsert_project_preference","{\"cwd\":\"D:/paper\",\"title\":\"编译方式\",\"rule\":\"使用 XeLaTeX 编译主文件\",\"source\":\"Claude Code\"}");
+        check(setRule.Contains("已保存") && Call("get_current_focus","{\"cwd\":\"D:/paper/sub\"}").Contains("XeLaTeX") &&
+            !Call("get_current_focus","{\"cwd\":\"D:/paper-old\"}").Contains("XeLaTeX") &&
+            !Call("get_user_preferences").Contains("XeLaTeX"),"cross-agent project writes never become global");
+        check(Call("upsert_project_preference","{\"cwd\":\"D:/unknown\",\"title\":\"拒绝写入\",\"rule\":\"拒绝写入测试\"}").Contains("未写入"),
+            "project write requires unique target");
+        var orphan=Source("three",@"D:\NewSubject");
+        var native=new NativeScan();
+        native.Rules.Add(pref with {Key="elsewhere:c",Session="three",Type="feedback"});
+        var orphanDoc=new MemoryDocument();
+        var fresh=AgentMemoryImporter.AutoSync(orphanDoc,native,[orphan]);
+        check(fresh.AddedL3==1&&fresh.CreatedScenes==1&&!AgentMemoryImporter.AutoSync(orphanDoc,native,[orphan]).AnyChange,
+            "native project without topic added once");
+        var known=new Direction{Name="New subject",LinkedTopicId="active",Sessions=["three"]};
+        orphanDoc.Work.Directions.Add(known);
+        ProjectScope.RefreshRoots(orphanDoc.Work,[orphan]);
+        check(orphanDoc.Work.Directions.Count==1 && orphanDoc.Work.Facts.Single().DirectionId==known.Id,"native source follows newly linked topic");
+
         var log=Path.Combine(home,"crash.log");
         File.WriteAllText(log,new string('x',CrashLog.Limit));
         var socket=new System.Net.Sockets.SocketException(995);

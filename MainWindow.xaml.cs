@@ -161,6 +161,8 @@ public partial class MainWindow : Window
         AutoHideDockCheck.IsChecked = _settings.AutoHideWhenDocked;
         AutoEvolveCheck.Content = $"后台自动同步（至少间隔 {_settings.AutoSyncIntervalMinutes} 分钟）";
         AutoEvolveCheck.IsChecked = _settings.AutoEvolve;
+        HistoryDreamCheck.IsChecked = _settings.EnableHistoryDream;
+        ChineseSummaryCheck.IsChecked = _settings.EnableChineseSummaries;
         ConfirmPreviewCheck.IsChecked = _settings.ConfirmBeforeManualSync;
         RunAtStartupCheck.IsChecked = WindowBackdropHelper.IsRunAtStartupEnabled();
         _suppressEvents = false;
@@ -173,7 +175,7 @@ public partial class MainWindow : Window
 
         _opacityTimer.Tick += (_, _) => { _opacityTimer.Stop(); SaveSettings(); };
         _scanTimer.Tick += (_, _) => BeginScan();
-        _evolveTimer.Tick += async (_, _) => { await TryAutoEvolveAsync(); await TryDreamAsync(); };
+        _evolveTimer.Tick += async (_, _) => { await TryAutoEvolveAsync(); await TryDreamAsync(); await TrySummariesAsync(); await TryHistoryAsync(); };
         _themeTimer.Tick += (_, _) => { if (IsVisible && _settings.ThemeMode == "Auto" && !_isDockCollapsed && !_slideAnimTimer.IsEnabled) ApplyAdaptiveTheme(false); };
         _dockHoverTimer.Tick += DockHoverTimer_Tick;
         _slideAnimTimer.Tick += SlideAnimTimer_Tick;
@@ -356,6 +358,8 @@ public partial class MainWindow : Window
             _expandedWidthDip = ActualWidth;
         if (ActualHeight >= 480)
             _expandedHeightDip = ActualHeight;
+        if (TabCoreMemory.IsChecked==true && (e.NewSize.Width>=720)!=(e.PreviousSize.Width>=720))
+            RenderCurrentTab(false);
         if (TabMindMap.IsChecked == true && Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 24)
             RenderCurrentTab(animateFade: false);
     }
@@ -530,6 +534,9 @@ public partial class MainWindow : Window
             return;
         }
         _needsRenderOnExpand = false;
+        bool memoryPage=TabCoreMemory.IsChecked==true;
+        AgentStrip.Visibility=SyncButton.Visibility=memoryPage ? Visibility.Collapsed : Visibility.Visible;
+        MemoryStamp.Visibility=memoryPage ? Visibility.Visible : Visibility.Collapsed;
         ContentHost.Children.Clear();
 
         if (TabFocus.IsChecked == true)
@@ -709,7 +716,6 @@ public partial class MainWindow : Window
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => HideToSystemTray();
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => HideToSystemTray();
 
     private void AgentChip_Click(object sender, RoutedEventArgs e)
     {
@@ -774,6 +780,7 @@ public partial class MainWindow : Window
     private void RescanButton_Click(object sender, RoutedEventArgs e)
     {
         FooterStatusText.Text = "正在扫描本机与 Cage 会话…";
+        _nextNativeCheck=DateTime.MinValue;
         SetupSessionDirectoryWatchers();
         BeginScan();
     }

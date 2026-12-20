@@ -9,7 +9,7 @@
         MinHeight="480"
         MaxWidth="880"
         MaxHeight="1320"
-        WindowStyle="SingleBorderWindow"
+        WindowStyle="None"
         ResizeMode="CanResize"
         Background="Transparent"
         Topmost="True"
@@ -259,19 +259,6 @@
                                   Height="12"
                                   Stretch="Uniform" />
                         </Button>
-                        <Button ToolTip="收起到系统托盘"
-                                Style="{StaticResource CloseIconButtonStyle}"
-                                Margin="1,0,0,0"
-                                Click="CloseButton_Click">
-                            <Path Data="{StaticResource IconCloseGeometry}"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.5"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  Width="11.5"
-                                  Height="11.5"
-                                  Stretch="Uniform" />
-                        </Button>
                     </StackPanel>
                 </Grid>
 
@@ -294,7 +281,7 @@
                 </Border>
 
                 <!-- Row 2: Connected Agents Capsule Strip -->
-                <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,9">
+                <UniformGrid x:Name="AgentStrip" Grid.Row="2" Columns="3" Margin="0,0,0,9">
                     <Button x:Name="ClaudeChip" Style="{StaticResource SubtlePillButtonStyle}" Margin="0,0,4,0" Padding="8,5" Click="AgentChip_Click" Tag="Claude Code">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Grid Width="10" Height="10" Margin="0,0,5.5,0" VerticalAlignment="Center">
@@ -387,6 +374,17 @@
                                   Checked="AutoEvolveCheck_Changed"
                                   Unchecked="AutoEvolveCheck_Changed" />
 
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="HistoryDreamCheck"
+                                  Content="从历史会话提炼项目偏好（Gemini）"
+                                  ToolTip="自动同步开启时，发送同一项目的脱敏用户请求片段，使用低价模型与后台预算。"
+                                  Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.8" Margin="0,0,0,6"
+                                  Checked="HistoryDreamChanged" Unchecked="HistoryDreamChanged" />
+                        <CheckBox Style="{StaticResource SettingSwitch}" x:Name="ChineseSummaryCheck"
+                                  Content="自动生成中文摘要（Gemini）"
+                                  ToolTip="开启后台同步后，用低价模型整理可供 MCP 使用的英文偏好。按原文缓存，计入记忆预算。"
+                                  Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.8" Margin="0,0,0,6"
+                                  Checked="ChineseSummaryChanged" Unchecked="ChineseSummaryChanged" />
+
                         <CheckBox Style="{StaticResource SettingSwitch}" x:Name="ConfirmPreviewCheck"
                                   Content="手动同步前显示发送摘要预览"
                                   Foreground="{DynamicResource TextSecondaryBrush}"
@@ -437,13 +435,15 @@
                             HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TabFocus" Content="主线" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" IsChecked="True" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="当前核心主线、时间复盘、优先下一步与分类话题" />
-                            <RadioButton x:Name="TabCoreMemory" Content="记忆" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="L1 本地提取 · L2 我的记忆 · L3 方向共识 · L4 跨端 MCP 共享" />
+                            <RadioButton x:Name="TabCoreMemory" Content="记忆" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="自动整理的个人偏好和项目偏好" />
                             <RadioButton x:Name="TabMindMap" Content="导图" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="交互式思路导图" />
                             <RadioButton x:Name="TabSessions" Content="会话" Padding="10.5,4.5" FontSize="12" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" ToolTip="全部原始 Agent 会话" />
                             <RadioButton x:Name="TabTimeline" Visibility="Collapsed" GroupName="MainTabs" Style="{StaticResource SegmentTabStyle}" Checked="Tab_Checked" />
                         </StackPanel>
                     </Border>
 
+                    <TextBlock x:Name="MemoryStamp" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center"
+                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,3,0"/>
                     <Button x:Name="SyncButton"
                             Grid.Column="1"
                             Style="{StaticResource PrimaryPillButtonStyle}"

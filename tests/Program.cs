@@ -29,11 +29,51 @@ internal static class Program
             Console.Write("ok");
             return;
         }
+        if(args.FirstOrDefault()=="--history-check")
+        {
+            var m=new MemoryStore(args[1]).ReloadLatest()??throw new InvalidDataException();
+            string[] enabled=["Codex","Antigravity","Claude Code"];
+            var batch=CodexHistory.Read(args[2],m.Work.CodexHistory)??throw new InvalidDataException("history unavailable");
+            HistoryPreferences.Sync(m,batch,enabled);
+            Console.WriteLine($"threads {batch.Slices.Count}, messages {batch.MessagesRead}, signals {batch.Slices.Count(p=>p.Value.Signals.Count>0)}");
+            foreach(var f in m.Work.Facts.Where(f=>f.OriginKey.StartsWith("history:")))
+                Console.WriteLine(f.OriginKey+" "+f.Source);
+            var again=CodexHistory.Read(args[2],m.Work.CodexHistory,batch.Stamp)!;
+            Console.WriteLine($"new messages {again.MessagesRead}, changes {HistoryPreferences.Sync(m,again,enabled)}");
+            return;
+        }
         if(args.FirstOrDefault()=="--native-check")
         {
             var snapshot=new MemoryStore(args[1]).ReloadLatest()??throw new InvalidDataException();
             var scan=AgentMemoryImporter.Scan(args[2],Path.Combine(args[1],"cage_mirror"),["Claude Code","Codex","Antigravity"]);
             SceneSyncEngine.Sync(snapshot);
+            var claude=new List<SessionRecord>();
+            foreach(var file in Directory.EnumerateFiles(Path.Combine(args[2],".claude","projects"),"*.jsonl",SearchOption.AllDirectories))
+            {
+                if(file.Contains("subagents"))continue;
+                var sid="claude-"+EvidenceIndex.Hash("claude:"+file.ToLowerInvariant())[..12].ToLowerInvariant();
+                var uuid=Path.GetFileNameWithoutExtension(file);
+                if(!snapshot.Work.Directions.Any(d=>d.Sessions.Contains(sid)) &&
+                    !scan.Rules.Any(r=>r.Session==uuid))continue;
+                string cwd="";
+                foreach(var line in File.ReadLines(file).Take(50))
+                {
+                    if(!line.Contains("cwd"))continue;
+                    try
+                    {
+                        using var obj=System.Text.Json.JsonDocument.Parse(line);
+                        if(obj.RootElement.TryGetProperty("cwd",out var value))cwd=value.GetString()??"";
+                        if(cwd!="")break;
+                    }catch(System.Text.Json.JsonException){}
+                }
+                claude.Add(new(sid,uuid,"Claude Code","", "",cwd,file,default,default,1,1,false,"",[]));
+            }
+            ProjectScope.RefreshRoots(snapshot.Work,claude);
+            var changes=AgentMemoryImporter.AutoSync(snapshot,scan,claude);
+            foreach(var group in ProjectGroups.Build(snapshot.Work))
+                Console.WriteLine($"group {group.Domain} members={group.Members.Length} facts={snapshot.Work.Facts.Count(f=>group.Contains(f.DirectionId))} roots={group.Members.Sum(d=>d.WorkspaceRoots.Count)}");
+            Console.WriteLine($"new personal={changes.AddedL4}, visible={snapshot.Work.Preferences.Count(p=>p.Visible)}, project facts={changes.AddedL3}, native projects={changes.CreatedScenes}");
+            Console.WriteLine($"second pass changed={AgentMemoryImporter.AutoSync(snapshot,scan,claude).AnyChange}");
             Console.WriteLine($"scenes={snapshot.Work.Directions.Count}, cards={CoreDigest.Build(snapshot.Work,snapshot.Work.Core).Count}");
             foreach(var g in scan.Rules.GroupBy(r=>r.Type)) Console.WriteLine($"{g.Key}={g.Count()}");
             foreach(var pair in scan.Status) Console.WriteLine($"{pair.Key}={pair.Value}");
@@ -69,6 +109,8 @@ internal static class Program
             ModelTests.Run(dir.FullName,Check);
             McpTests.Run(dir.FullName,Check);
             FederationTests.Run(dir.FullName,Check);
+            GroupTests.Run(Check);
+            HistoryTests.Run(Check);
             Layout(dir.FullName);
             Storage(dir.FullName);
             Console.WriteLine($"All {count} checks passed.");
@@ -279,9 +321,122 @@ internal static class Program
         var window = new MainWindow(dir);
         typeof(MainWindow).GetField("_isLoaded", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
         var root = (FrameworkElement)window.Content;
-        var preview=AgentMemoryImporter.Scan(Path.Combine(dir,"test-profile"),null,["Claude Code"]);
-        typeof(MainWindow).GetField("_nativePreview", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,preview);
-        typeof(MainWindow).GetField("_pyramidCollapsed", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
+        var actual=(MemoryDocument)typeof(MainWindow).GetField("_memory",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
+        var live=actual.Work;
+        live.Preferences=[
+            new(){Category="沟通偏好",Title="回复风格",Source="Claude Code",Rule="回答先说结论，再解释关键依据。"},
+            new(){Category="沟通偏好",Title="文字润色",Source="Codex",Rule="润色时保留原意和语气，尽量少改。"},
+            new(){Category="编码风格",Title="回归测试",Source="Codex",Rule="修改代码后，运行相关测试并报告结果。"},
+            new(){Category="工作习惯",Title="修改前先看草稿",Source="Claude Code",Rule="大幅修改文稿前先给出草稿，保留原文和关键数据，等我确认以后再替换原文件。"},
+            new(){Category="工具与算力",Title="训练环境",Source="Antigravity",Rule="需要 GPU 训练时，优先考虑 Google Colab。"},
+            new(){Category="工具与算力",Title="文件存储",Source="Antigravity",Rule="需要长期保留的文件，优先存到 Google Drive。"}];
+        live.Directions=[
+            new(){Id="empty",Name="待整理的项目",Progress=DateTimeOffset.Now.AddDays(1)},
+            new(){Id="v",Name="博士论文 1010",NativeRoot=@"D:\work\thesis_1010",WorkspaceRoots=[@"D:\work\thesis_1010"],Progress=DateTime.Today.AddDays(-3)},
+            new(){Id="p",Name="博士学位论文",LinkedTopicId="paper",WorkspaceRoots=[@"D:\work\thesis_1022"],Progress=DateTime.Today.AddHours(15).AddMinutes(20),CurrentCopy="_claude_1022"},
+            new(){Id="q",Name="A 股多因子研究",Progress=DateTime.Today.AddDays(-1)},
+            new(){Id="w",Name="桌面悬浮窗",Progress=DateTime.Today.AddDays(-2)}];
+        live.Facts=[
+            new("1","1","p","修改范围","修改范围","保留原来的引用编号和公式编号。","Claude"),
+            new("2","2","p","编译方式","编译方式","用 XeLaTeX 编译主文件。","Codex"),
+            new("5","5","v","场景规范","Writing style","Retain the original phrasing and avoid unnecessary edits.","Claude",CopyRoot:@"D:\work\thesis_1010"),
+            new("6","6","v","场景规范","参考文献","保留原始出版信息。","Claude",CopyRoot:@"D:\work\thesis_1010"),
+            new("7","7","p","路径参考","源码位置","章节源码","Claude",@"D:\work\thesis_1022\src"),
+            new("3","3","q","交易成本","回测","回测时计入手续费和滑点。","Codex"),
+            new("4","4","w","界面","宽度","优先适配 386 宽的窄窗口。","Antigravity")];
+        live.ChineseSummaries[DreamEngine.SummaryKey("Writing style",live.Facts[2].Text,"5")]=new("写作风格","保留原有措辞，避免不必要的改写。");
+        var originalTitle=window.HeaderSubtitle.Text;
+        window.HeaderSubtitle.Text="已连接 3 个 Agent";
+        window.TabCoreMemory.IsChecked=true;
+        Check(window.WindowStyle==WindowStyle.None && Children<Button>(root).Count(b=>b.ToolTip as string=="收起到系统托盘")==1,
+            "one tray action, no duplicate close or native caption");
+        Check(Children<TextBlock>(window.ContentHost).Any(t=>t.Text=="等待 MCP 读取"),"MCP read not claimed on initial display");
+        window.MarkMcpRead();
+        void ShowMemoryPage(bool personal,int width,string mode)
+        {
+            var target=Children<Button>(window.ContentHost).Single(b=>b.Content as string==(personal?"个人偏好 · 6":"项目偏好 · 3"));
+            target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            typeof(MainWindow).GetMethod("RenderCurrentTab",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[false]);
+            root.Measure(new Size(width,784));
+            root.Arrange(new Rect(0,0,width,784));
+            root.UpdateLayout();
+            window.ContentHost.BeginAnimation(UIElement.OpacityProperty,null);
+            var strings=Children<TextBlock>(window.ContentHost).Select(t=>t.Text).ToArray();
+            string text=string.Join(" ",strings);
+            Check(text.Contains("MCP 最近读取") && (personal?text.Contains("回复风格") && text.Contains("Claude"):
+                text.Contains("5 条") && text.Contains("学术与论文") && text.Contains("写作风格")
+                && !text.Contains("待整理的项目") && text.Contains("暂无偏好的项目 · 1")
+                && text.Contains("参考文献")== (width>=720) && text.Contains("查看其余 2 条")== (width<720)),
+                $"memory hierarchy {personal} {width} {mode}");
+            Check(text.Contains(personal?"Colab":"XeLaTeX") && !text.Contains("共享") && !text.Contains("交接")
+                && !text.Contains("项目约定") && !text.Contains("导入") && !text.Contains("L4"),$"memory content {personal} {width} {mode}");
+            Check(Children<Button>(window.ContentHost).All(b=>b.ActualWidth>0 &&
+                b.TranslatePoint(new Point(0,0),root).X+b.ActualWidth<=width+1),$"memory controls fit {width} {mode}");
+            Capture(root,(personal?"Personal":"Project")+width+mode,width);
+            if(!personal && width==386 && mode=="Dark")
+            {
+                void Click(string name)
+                {
+                    var b=Children<Button>(window.ContentHost).Single(b=>b.Content is string str && str.Contains(name));
+                    b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    root.Measure(new Size(width,784));root.Arrange(new Rect(0,0,width,784));root.UpdateLayout();
+                }
+                Click("暂无偏好");
+                Check(Children<TextBlock>(window.ContentHost).Any(t=>t.Text=="待整理的项目"),"expand empty project drawer");
+                Click("暂无偏好");
+                Click("查看其余");
+                Check(Children<TextBlock>(window.ContentHost).Any(t=>t.Text=="参考文献"),"narrow shows all on request");
+                Click("收起更多");
+            }
+        }
+        foreach(var width in new[]{386,468,880})
+        foreach(var dark in new[]{true,false})
+        {
+            ThemeManager.Apply(app.Resources,dark,.78);
+            window.Width=width;
+            typeof(MainWindow).GetMethod("UpdateHeaderLayout",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
+            ShowMemoryPage(false,width,dark?"Dark":"Light");
+            ShowMemoryPage(true,width,dark?"Dark":"Light");
+        }
+        // A populated preview similar to a thesis with multiple local copies.
+        var snapshot=MemoryStore.Clone(actual);
+        var demo=snapshot.Work;
+        demo.Facts.RemoveAll(f=>f.DirectionId=="q"||f.DirectionId=="w");
+        demo.Directions.Add(new(){Id="s",Name="RareGen · 补充材料",Progress=DateTime.Today.AddDays(-1)});
+        demo.Directions.Add(new(){Id="visa",Name="签证材料"});
+        demo.Directions.Add(new(){Id="report",Name="重点基金进展报告"});
+        demo.Facts.Add(new("r1","r1","s","场景规范","英文措辞","避免重复的模板句。","Claude"));
+        demo.Facts.Add(new("r2","r2","s","编译方式","补充材料","独立编译补充材料。","Claude"));
+        foreach(var label in new[]{"正文标点","实验对比","参考文献格式","章节小结","修改前审阅","附录排版","图表编号"})
+            demo.Facts.Add(new(label,label,"v","场景规范",label,"修改"+label+"前先核对原稿。","Claude",CopyRoot:@"D:\work\thesis_1010"));
+        typeof(MainWindow).GetField("_memory",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,snapshot);
+        window.Width=386;
+        ThemeManager.Apply(app.Resources,false,.78);
+        typeof(MainWindow).GetMethod("UpdateHeaderLayout",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
+        Children<Button>(window.ContentHost).Single(b=>b.Content as string=="项目偏好 · 3").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        root.Measure(new Size(386,784));root.Arrange(new Rect(0,0,386,784));root.UpdateLayout();
+        var listText=Children<TextBlock>(window.ContentHost).Select(t=>t.Text).ToArray();
+        Check(!listText.Contains("开发与工具") && listText.Contains("12 条") && listText.Contains("2 条") && listText.Contains("查看其余 9 条")
+            && !listText.Contains("签证材料") && listText.Contains("›  暂无偏好的项目 · 5"),"12 thesis facts plus separate paper and five hidden cards");
+        Check(Children<Border>(window.ContentHost).Any(b=>b.ContextMenu?.Items.OfType<MenuItem>().Any(i=>i.Header?.ToString()=="拆分项目")==true),"context menu exposes reversible split");
+        Capture(root,"Thesis386Light",386);
+        typeof(MainWindow).GetField("_memory",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,actual);
+        window.TabFocus.IsChecked=true;
+        window.TabCoreMemory.IsChecked=true;
+        window.Width=386;
+        var originalRule=live.Preferences[0].Rule;
+        live.Preferences[0].Rule=string.Concat(Enumerable.Repeat("重要条件需要保留完整内容。",20))+"例外规则";
+        ShowMemoryPage(true,386,"Long");
+        var expand=Children<Button>(window.ContentHost).First(b=>Children<TextBlock>(b).Any(t=>t.Text.EndsWith("例外规则")) && Children<TextBlock>(b).Any(t=>t.Text=="展开全文" && t.Visibility==Visibility.Visible));
+        expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        root.Measure(new Size(386,784));
+        root.Arrange(new Rect(0,0,386,784));
+        root.UpdateLayout();
+        Check(Children<TextBlock>(window.ContentHost).Any(t=>t.Text=="收起") &&
+            Children<TextBlock>(window.ContentHost).Any(t=>t.Text.EndsWith("例外规则") && double.IsInfinity(t.MaxHeight)),"long preference expands fully");
+        live.Preferences[0].Rule=originalRule;
+        window.HeaderSubtitle.Text=originalTitle;
+        window.TabFocus.IsChecked=true;
         foreach (var width in new[] { 386, 468, 880 })
         {
             ThemeManager.Apply(app.Resources, width != 468, .78);
@@ -295,13 +450,6 @@ internal static class Program
                 root.UpdateLayout();
                 window.ContentHost.BeginAnimation(UIElement.OpacityProperty, null);
                 Capture(root, tab.Name + width, width);
-                if(tab==window.TabCoreMemory)
-                {
-                    var buttons=Children<Button>(window.ContentHost).Where(b=>b.Content is string label &&
-                        (label.Contains("确认导入")||label.Contains("整理记忆")||label.Contains("已退出偏好"))).ToArray();
-                    Check(buttons.Length==3&&buttons.All(b=>b.ActualWidth>0 &&
-                        b.TranslatePoint(new Point(0,0),root).X+b.ActualWidth<=width+1),$"federation controls fit {width}");
-                }
                 Check(window.ContentHost.Children.Count > 0, $"layout {width} {tab.Name}");
             }
         }

@@ -56,33 +56,56 @@ internal static class SceneSyncEngine
         return owners.Length>0 && owners.All(t=>t.ArchivedAt <= now.AddDays(-14));
     }
 
-    internal static string Brief(MemoryDocument m, Direction d, bool local)
+    internal static string Brief(MemoryDocument m, Direction d, bool local, string? cwd=null)
     {
         var w = m.Work;
-        var merged=w.Merges.FirstOrDefault(x=>x.Target==d.Id)?.Source.LinkedTopicId;
-        var topics=m.Topics.Concat(m.ArchivedTopics).Where(t=>t.TopicId==d.LinkedTopicId||t.TopicId==merged);
-        var b = new StringBuilder($"# {d.Name}\n");
-        if (d.Goal.Length>0) b.AppendLine("目标 · "+d.Goal);
-        if (d.Acceptance.Length>0) b.AppendLine("验收 · "+d.Acceptance);
-        foreach (var topic in topics)
+        // Grouped cards are a projection. The physical copy remains the MCP boundary.
+        var group=ProjectGroups.Build(w).FirstOrDefault(g=>g.Contains(d.Id));
+        var root=ProjectGroups.RootFor(d,cwd);
+        bool scoped=local || ProjectGroups.CanIncludeTimeline(w,d,cwd);
+        bool InScope(SceneFact f)
         {
-            b.AppendLine(topic.ContextSummary);
-            foreach (var result in topic.DoneItems.Take(5)) b.AppendLine("已完成 · "+result);
-            foreach (var goal in topic.NextGoals.Take(5)) b.AppendLine("下一步 · "+goal);
+            if(local)return f.DirectionId==d.Id;
+            if(!f.Shared)return false;
+            if(f.DirectionId!=d.Id)return group?.Contains(f.DirectionId)==true && ProjectGroups.Portable(f);
+            if(ProjectGroups.Portable(f) || f.Kind=="历史偏好")return true;
+            if(root!=null && f.CopyRoot!=null)return root.Equals(f.CopyRoot,StringComparison.OrdinalIgnoreCase);
+            return scoped;
         }
-        var facts = w.Facts.Where(f=>f.DirectionId==d.Id && (local || f.Shared)).ToArray();
+        var facts=w.Facts.Where(InScope).OrderByDescending(f=>f.DirectionId==d.Id).DistinctBy(f=>f.Text).ToArray();
+        var b = new StringBuilder($"# {d.Name}\n");
         foreach (var f in facts) b.AppendLine($"[{f.Kind} · {f.Source}] {f.Title} · {f.Text}");
-        var notes = w.Notes.Where(n=>n.DirectionId==d.Id && !n.Revoked && !n.Sources.Any(w.Forgotten.Contains)).ToList();
-        foreach (var n in notes.Where(n=>!notes.Any(x=>x.Replaces==n.Id)).OrderByDescending(n=>n.Locked))
-            b.AppendLine($"[{(n.Locked?"锁定 · ":"")}{n.Kind}] {n.Text}");
-        foreach (var item in d.Items.Where(x=>x.State is not ("已完成" or "已放弃")))
-            b.AppendLine(item.State+" · "+item.Text);
-        foreach (var card in CoreDigest.Build(w,w.Core.Where(x=>d.Sessions.Contains(x.Session))).Take(5))
+        if(scoped)
+        {
+            var merged=w.Merges.FirstOrDefault(x=>x.Target==d.Id)?.Source.LinkedTopicId;
+            var topics=m.Topics.Concat(m.ArchivedTopics).Where(t=>t.TopicId==d.LinkedTopicId||t.TopicId==merged);
+            if (d.Goal.Length>0) b.AppendLine("目标 · "+d.Goal);
+            if (d.Acceptance.Length>0) b.AppendLine("验收 · "+d.Acceptance);
+            foreach (var topic in topics)
+            {
+                b.AppendLine(topic.ContextSummary);
+                foreach (var result in topic.DoneItems.Take(5)) b.AppendLine("已完成 · "+result);
+                foreach (var goal in topic.NextGoals.Take(5)) b.AppendLine("下一步 · "+goal);
+            }
+            var notes = w.Notes.Where(n=>n.DirectionId==d.Id && !n.Revoked && !n.Sources.Any(w.Forgotten.Contains)).ToList();
+            foreach (var n in notes.Where(n=>!notes.Any(x=>x.Replaces==n.Id)).OrderByDescending(n=>n.Locked))
+                b.AppendLine($"[{(n.Locked?"锁定 · ":"")}{n.Kind}] {n.Text}");
+            foreach (var item in d.Items.Where(x=>x.State is not ("已完成" or "已放弃")))
+                b.AppendLine(item.State+" · "+item.Text);
+        }
+        var sessions=local?ProjectScope.UniqueSessions(w,d):ProjectScope.ScopedSessions(w,d,cwd);
+        foreach (var card in CoreDigest.Build(w,w.Core.Where(x=>sessions.Contains(x.Session) && x.Agent!="本人")).Take(5))
             b.AppendLine($"任务 · {card.Content.Title} · {card.Content.Conclusion} ({card.Row.Session})");
-        foreach(var id in d.Sessions.Take(5))b.AppendLine("会话 · "+id);
+        foreach(var id in sessions.Take(5))b.AppendLine("会话 · "+id);
         var text = DisclosureFilter.Clean(b.ToString());
-        if (d.CurrentCopy!=null && facts.Any(f=>f.Path==d.CurrentCopy))
+        if (d.CurrentCopy!=null && facts.Any(f=>f.Path==d.CurrentCopy) &&
+            (local || (root!=null && root==ProjectGroups.RootFor(d,d.CurrentCopy))))
             text += "\n当前副本 · "+GeminiClient.RedactSecrets(d.CurrentCopy);
+        if(root!=null)
+            foreach(var path in facts.Where(f=>f.DirectionId==d.Id && f.Path!=null && f.Path!=d.CurrentCopy)
+                .Select(f=>f.Path!).Distinct(StringComparer.OrdinalIgnoreCase))
+                if(ProjectGroups.RootFor(d,path)==root && ProjectScope.DirectoryKey(path)!=null)
+                    text+="\n文件位置 · "+GeminiClient.RedactSecrets(path);
         return text.Trim();
     }
 }

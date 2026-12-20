@@ -50,6 +50,9 @@ internal static class McpServer
             return cachedSessions;
         }
 
+        var live = string.Equals(Path.GetFullPath(dataDir), Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatHaveIDone"),
+            StringComparison.OrdinalIgnoreCase);
         string? line;
         while ((line = input.ReadLine()) is not null)
         {
@@ -84,6 +87,20 @@ internal static class McpServer
             if (response is not null)
             {
                 output.WriteLine(response.ToJsonString(CompactJson));
+                if (live && response["result"]?["isError"]?.GetValue<bool>() == false)
+                {
+                    var tool=JsonNode.Parse(trimmed)?["params"]?["name"]?.GetValue<string>();
+                    if (tool is "get_user_preferences" or "get_current_focus" or "get_project_briefing")
+                    {
+                        try
+                        {
+                            using var signal = System.Threading.EventWaitHandle.OpenExisting(MemoryStore.McpReadEventName);
+                            signal.Set();
+                        }
+                        catch (System.Threading.WaitHandleCannotBeOpenedException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                }
             }
         }
         return 0;
@@ -152,9 +169,9 @@ internal static class McpServer
                 ["version"] = ServerVersion
             },
             ["instructions"] =
-                "WhatHaveIDone 是用户本机的四层跨 Agent 工作记忆与待办中枢（L4 个人偏好 → L3 场景共识 → L2 任务记忆 → L1 原始会话，聚合 Claude Code、Cage、Codex、Antigravity）。" +
-                "开始新任务或需要承接其他 Agent 上下文时，可调用 get_user_preferences / get_current_focus / get_project_briefing / search_memory；" +
-                "当你从对话中总结出用户稳定、跨项目的个人偏好或习惯时，可调用 upsert_user_preference 同步更新到 L4 个人偏好层；" +
+                "切换项目或开始工作时调用 get_current_focus，传入当前真实工作目录 cwd，读取完整个人偏好及匹配的项目偏好。"+
+                "仅在项目唯一匹配时读取进度和待办。需要详情时调用 get_project_briefing，传相同 cwd 或已确认的 directionId。"+
+                "不要从聊天里提到的文件猜测工作目录。周报任务可额外调用 get_project_briefing(project=周报与汇报) 获取写作偏好。仅将明确的跨项目习惯写入 upsert_user_preference。用户明确说明的项目长期偏好用 upsert_project_preference 写入本项目，不保存一次性要求。"+
                 "当你替用户完成了某项待办任务并验证通过后，可调用 complete_todo 主动在用户桌面悬浮窗上勾选完成。"
         });
     }
@@ -165,7 +182,7 @@ internal static class McpServer
         {
             MakeToolDef(
                 "get_current_focus",
-                "获取用户当前的跨窗口核心主线、今日/近期脉络、优先下一步待办与活跃话题目录（轻量低 Token，适合新会话快速对齐全局进度）。",
+                "获取全部个人偏好，按当前 cwd 精确匹配项目偏好与待办。省略项目时仅附项目目录。",
                 new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
 
             MakeToolDef(
@@ -184,7 +201,7 @@ internal static class McpServer
 
             MakeToolDef(
                 "get_project_briefing",
-                "按项目名称或工作目录生成跨 Agent 交接简报（汇总该项目在 Claude / Codex / Antigravity 中的方向目标、锁定决策、已完成成果与未完待办）。",
+                "读取单个项目的偏好、进度和未完成事项。使用当前目录、精确项目名或项目 ID。",
                 new JsonObject
                 {
                     ["type"] = "object",
@@ -271,7 +288,7 @@ internal static class McpServer
 
             MakeToolDef(
                 "get_user_preferences",
-                "读取 L4 跨端个人偏好（用户在所有 Coding Agent 间共享的编码风格、工作习惯、工具与沟通偏好），支持按分类过滤。",
+                "读取个人偏好（用户在所有 Coding Agent 间共享的编码风格、工作习惯、工具与沟通偏好），支持按分类过滤。",
                 new JsonObject
                 {
                     ["type"] = "object",
@@ -283,13 +300,21 @@ internal static class McpServer
                     }
                 }),
 
+            MakeToolDef("upsert_project_preference","仅更新当前项目的长期偏好，传入真实 cwd。不会影响其他项目或个人偏好。",
+                new JsonObject { ["type"]="object", ["properties"]=new JsonObject {
+                    ["cwd"]=Prop("string","当前项目的绝对工作目录"),
+                    ["directionId"]=Prop("string","可选，必须与当前目录一致"),
+                    ["title"]=Prop("string","简短稳定的名称，例如编译方式"),
+                    ["rule"]=Prop("string","用户明确说明、可在本项目下次沿用的偏好"),
+                    ["source"]=Prop("string","写入偏好的 Agent") },
+                    ["required"]=new JsonArray("cwd","title","rule") }),
             MakeToolDef("retire_user_preference","提议复核已过时的共享偏好，不会直接退出",
                 new JsonObject { ["type"]="object", ["properties"]=new JsonObject {
                     ["id"]=Prop("string","共享偏好 ID"),["reason"]=Prop("string","退出理由") },
                     ["required"]=new JsonArray("id","reason") }),
             MakeToolDef(
                 "upsert_user_preference",
-                "由 Agent 总结并回写/更新一条 L4 跨端个人偏好（会同步到桌面悬浮窗并可供其他 Agent 读取；已被用户锁定的条目不会被覆盖）。",
+                "由 Agent 总结并回写/更新一条个人偏好（会同步到桌面悬浮窗并可供其他 Agent 读取；已被用户锁定的条目不会被覆盖）。",
                 new JsonObject
                 {
                     ["type"] = "object",
@@ -304,6 +329,15 @@ internal static class McpServer
                 })
         };
 
+        foreach (var tool in tools.OfType<JsonObject>())
+        {
+            var name=tool["name"]?.GetValue<string>();
+            if(name is not ("get_current_focus" or "get_project_briefing" or "list_topics" or "search_memory" or "get_session_transcript"))continue;
+            var props=tool["inputSchema"]!["properties"]!.AsObject();
+            props["cwd"]=Prop("string","当前项目的绝对工作目录，建议传入");
+            props["project"]=Prop("string","准确项目名称或目录");
+            props["directionId"]=Prop("string","来自 get_current_focus 的项目 ID");
+        }
         return new JsonObject { ["tools"] = tools };
     }
 
@@ -318,16 +352,17 @@ internal static class McpServer
 
         var (text, isError) = name switch
         {
-            "get_current_focus" => ToolGetCurrentFocus(dataDir),
+            "get_current_focus" => ToolGetCurrentFocus(dataDir,args),
             "list_topics" => ToolListTopics(dataDir, args),
             "get_project_briefing" => ToolGetProjectBriefing(dataDir, args, sessionProvider),
             "search_memory" => ToolSearchMemory(dataDir, args, sessionProvider),
-            "get_session_transcript" => ToolGetSessionTranscript(args, sessionProvider),
+            "get_session_transcript" => ToolGetSessionTranscript(dataDir,args, sessionProvider),
             "complete_todo" => ToolCompleteTodo(dataDir, args),
             "reopen_todo" => ToolReopenTodo(dataDir, args),
             "add_todo" => ToolAddTodo(dataDir, args),
             "get_user_preferences" => ToolGetUserPreferences(dataDir, args),
             "retire_user_preference" => ToolRetire(dataDir,args),
+            "upsert_project_preference" => ToolUpsertProject(dataDir,args),
             "upsert_user_preference" => ToolUpsertUserPreference(dataDir, args),
             _ => ($"Unknown tool: {name}", true)
         };
@@ -348,46 +383,47 @@ internal static class McpServer
 
     // ==================== READ / RECALL TOOLS ====================
 
-    private static (string Text, bool IsError) ToolGetCurrentFocus(string dataDir)
-    {
-        var store = new MemoryStore(dataDir);
-        var m = store.ReloadLatest();
-        if(m==null)return ("未找到可读的 MemoryV5 快照，请先打开桌面应用", true);
-        static string Short(string? value,int max=90)
-        {
-            var text=DisclosureFilter.Clean(value);
-            return text.Length>max?text[..max]+"…":text;
-        }
-        var shared=m.Work.Preferences.Where(p=>p.Visible).OrderByDescending(p=>p.Locked)
-            .ThenByDescending(p=>p.UpdatedAt).ToList();
-        var scenes=m.Work.Directions.Where(d=>!d.Dormant).OrderByDescending(d=>d.Progress).ToList();
-        var obj = new
-        {
-            updatedAt = m.UpdatedAt == DateTimeOffset.MinValue ? null : m.UpdatedAt.ToString("yyyy-MM-dd HH:mm"),
-            currentFocus = Short(m.CurrentFocus,180),
-            priorityTodos = m.PriorityLinks.Where(p=>!p.IsCompleted).Take(8)
-                .Select(p=>new { text=Short(p.Text),topicId=p.TopicId,category=PriorityBoard.Category(m,p),userSelected=p.UserSelected }),
-            activeTopics = m.Topics.OrderByDescending(t=>t.LastActivity).Take(8)
-                .Select(t=>new { topicId=t.TopicId,title=Short(t.Title,48),status=t.Status }),
-            scenes = scenes.Take(10).Select(d=>new { id=d.Id,name=Short(d.Name,48),
-                summary=Short(m.Topics.FirstOrDefault(t=>t.TopicId==d.LinkedTopicId)?.ContextSummary??d.Goal,60),
-                lockedCount=m.Work.Notes.Count(n=>n.DirectionId==d.Id&&n.Locked&&!n.Revoked) }),
-            userPreferences=shared.Take(10).Select(p=>new {id=p.Id,title=Short(p.Title,42),category=p.Category,
-                rule=p.Rule.Length<=80?Short(p.Rule):null,locked=p.Locked}),
-            preferenceCount=shared.Count,sceneCount=scenes.Count,
-            truncated=shared.Count>10 || scenes.Count>10 || m.Topics.Count>8 || m.PriorityLinks.Count(p=>!p.IsCompleted)>8,
-            details="get_user_preferences(id) / get_project_briefing(directionId) / list_topics",
-            archivedCount = m.ArchivedTopics.Count
-        };
+    private static bool Scoped(JsonObject args) =>
+        new[]{"cwd","project","directionId"}.Any(k=>!string.IsNullOrWhiteSpace(args[k]?.GetValue<string>()));
 
-        return (JsonSerializer.Serialize(obj, CompactJson), false);
+    private static string? ScopePath(JsonObject args) =>
+        args["cwd"]?.GetValue<string>()?.Trim() ?? args["project"]?.GetValue<string>()?.Trim();
+
+    private static Direction[] Resolve(MemoryDocument m,JsonObject args) =>
+        ProjectScope.Resolve(m.Work,args["cwd"]?.GetValue<string>()?.Trim(),args["project"]?.GetValue<string>()?.Trim(),
+            args["directionId"]?.GetValue<string>()?.Trim());
+
+    private static (string Text, bool IsError) ToolGetCurrentFocus(string dataDir,JsonObject args)
+    {
+        var m=new MemoryStore(dataDir).ReloadLatest();
+        if(m==null)return ("未找到可读的记忆快照",true);
+        var matches=Resolve(m,args);
+        var current=matches.Length==1?matches[0]:null;
+        bool withTimeline=current!=null && ProjectGroups.CanIncludeTimeline(m.Work,current,ScopePath(args));
+        var personal=m.Work.Preferences.Where(p=>p.Visible).OrderByDescending(p=>p.Locked)
+            .ThenByDescending(p=>p.UpdatedAt).DistinctBy(p=>p.Rule.Trim()).ToArray();
+        var projectIndex=(Scoped(args)?matches:m.Work.Directions.Where(d=>!d.Dormant))
+            .Select(d=>new {id=d.Id,name=DisclosureFilter.Clean(d.Name)});
+        var result=new
+        {
+            userPreferences=personal.Select(p=>new {id=p.Id,title=SafeText(p.Title),category=p.Category,rule=SafeText(p.Rule)}),
+            projectIndex,
+            match=current!=null?"matched":matches.Length>1?"ambiguous":Scoped(args)?"unmatched":"index",
+            scopedProjectMemory=current==null?null:SceneSyncEngine.Brief(m,current,false,ScopePath(args)),
+            priorityTodos=m.PriorityLinks.Where(p=>current!=null && withTimeline && !string.IsNullOrEmpty(p.TopicId) &&
+                !p.IsCompleted && p.TopicId==current.LinkedTopicId)
+                .Select(p=>new {topicId=p.TopicId,text=DisclosureFilter.Clean(p.Text)})
+        };
+        return (JsonSerializer.Serialize(result,CompactJson),false);
     }
 
     private static (string Text, bool IsError) ToolListTopics(string dataDir, JsonObject args)
     {
         var store = new MemoryStore(dataDir);
-        var m = store.Open();
-        MemoryEngine.PrepareLoadedMemory(m);
+        var m=store.ReloadLatest();
+        if(m==null)return ("未找到可读的记忆快照",true);
+        var scope=Resolve(m,args);
+        var target=scope.Length==1 && ProjectGroups.CanIncludeTimeline(m.Work,scope[0],ScopePath(args))?scope[0]:null;
 
         var category = args["category"]?.GetValue<string>()?.Trim() ?? "";
         var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
@@ -395,6 +431,7 @@ internal static class McpServer
 
         IEnumerable<TopicThread> pool = includeArchived ? m.Topics.Concat(m.ArchivedTopics) : m.Topics;
 
+        if(Scoped(args))pool=pool.Where(t=>t.TopicId==target?.LinkedTopicId);
         if (!string.IsNullOrWhiteSpace(category))
         {
             pool = pool.Where(t => string.Equals(t.Category, category, StringComparison.OrdinalIgnoreCase));
@@ -404,9 +441,9 @@ internal static class McpServer
         {
             pool = pool.Where(t =>
                 t.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || t.ContextSummary.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || target!=null && (t.ContextSummary.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || t.DoneItems.Any(d => d.Contains(query, StringComparison.OrdinalIgnoreCase))
-                || t.NextGoals.Any(g => g.Contains(query, StringComparison.OrdinalIgnoreCase)));
+                || t.NextGoals.Any(g => g.Contains(query, StringComparison.OrdinalIgnoreCase))));
         }
 
         var items = pool
@@ -419,11 +456,11 @@ internal static class McpServer
                 status = t.Status,
                 archived = t.ArchivedAt.HasValue,
                 lastActivity = t.LastActivity.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
-                contextSummary = SafeText(t.ContextSummary),
-                doneItems = t.DoneItems.Select(SafeText).ToArray(),
-                nextGoals = t.NextGoals.Select(SafeText).ToArray(),
+                contextSummary = target==null?null:DisclosureFilter.Clean(t.ContextSummary),
+                doneItems = target==null?[]:t.DoneItems.Select(DisclosureFilter.Clean).ToArray(),
+                nextGoals = target==null?[]:t.NextGoals.Select(DisclosureFilter.Clean).ToArray(),
                 sources = t.Sources,
-                sessionIds = t.SessionIds.Take(8).ToArray()
+                sessionIds = target==null?[]:ProjectScope.UniqueSessions(m.Work,target).Take(8).ToArray()
             })
             .ToArray();
 
@@ -435,88 +472,31 @@ internal static class McpServer
         JsonObject args,
         Func<IReadOnlyList<SessionRecord>>? sessionProvider)
     {
-        var project = args["project"]?.GetValue<string>()?.Trim() ?? "";
-        var directionId=args["directionId"]?.GetValue<string>()?.Trim();
         var m=new MemoryStore(dataDir).ReloadLatest();
         if(m==null)return ("未找到可读的记忆快照",true);
-        if(!string.IsNullOrEmpty(directionId))
+        if(!Scoped(args))return ("请传入 cwd、project 或 directionId",true);
+        var matches=Resolve(m,args);
+        if(matches.Length>1)
+            return (JsonSerializer.Serialize(matches.Select(d=>new {id=d.Id,name=DisclosureFilter.Clean(d.Name)}),CompactJson),false);
+        if(matches.Length==0)return ("未能确定当前项目",true);
+        return (SceneSyncEngine.Brief(m,matches[0],false,ScopePath(args)),false);
+    }
+
+    private static IReadOnlyList<SessionRecord> History(string dataDir,JsonObject args,
+        Func<IReadOnlyList<SessionRecord>>? provider)
+    {
+        // Explicit history requests remain distinct from automatic project handoff.
+        HashSet<string>? allowed=null;
+        if(Scoped(args))
         {
-            var target=m.Work.Directions.FirstOrDefault(d=>d.Id==directionId);
-            return target==null?("没有此场景",true):(SceneSyncEngine.Brief(m,target,false),false);
+            var doc=new MemoryStore(dataDir).ReloadLatest();
+            if(doc==null)return [];
+            var matches=Resolve(doc,args);
+            if(matches.Length!=1)return [];
+            allowed=ProjectScope.ScopedSessions(doc.Work,matches[0],ScopePath(args));
         }
-        if (string.IsNullOrWhiteSpace(project))return ("请提供 project 或 directionId", true);
-        var sb = new StringBuilder($"# 跨 Agent 项目交接简报：{SafeText(project)}\n");
-        var matchedDirs=m.Work.Directions.Where(d=>!d.Dormant &&
-            (d.Name.Contains(project,StringComparison.OrdinalIgnoreCase) ||
-             d.Goal.Contains(project,StringComparison.OrdinalIgnoreCase) || d.Projects.Contains(project) ||
-             (d.CurrentCopy!=null && d.CurrentCopy.Equals(project,StringComparison.OrdinalIgnoreCase) &&
-                m.Work.Facts.Any(f=>f.DirectionId==d.Id && f.Path==d.CurrentCopy && f.Shared)))).ToList();
-        if(matchedDirs.Count>1)
-            return ("请用 directionId 选择场景\n"+string.Join("\n",matchedDirs.Select(d=>d.Id+" "+DisclosureFilter.Clean(d.Name))),false);
-        foreach(var d in matchedDirs)sb.AppendLine(SceneSyncEngine.Brief(m,d,false));
-
-        // 2. Match TopicThreads by title/context/goals or linked session WorkingDirectory/ProjectName
-        var sessions = sessionProvider is not null ? sessionProvider() : SessionReader.Scan().Sessions;
-        var projectSessionIds = new HashSet<string>(
-            sessions.Where(s =>
-                    s.ProjectName.Contains(project, StringComparison.OrdinalIgnoreCase)
-                    || s.WorkingDirectory.Contains(project, StringComparison.OrdinalIgnoreCase)
-                    || s.Title.Contains(project, StringComparison.OrdinalIgnoreCase))
-                .Select(s => s.Id),
-            StringComparer.OrdinalIgnoreCase);
-
-        var matchedTopics = m.Topics
-            .Where(t =>
-                t.Title.Contains(project, StringComparison.OrdinalIgnoreCase)
-                || t.ContextSummary.Contains(project, StringComparison.OrdinalIgnoreCase)
-                || t.SessionIds.Any(projectSessionIds.Contains))
-            .OrderByDescending(t => t.LastActivity)
-            .Take(5)
-            .ToList();
-
-        if (matchedTopics.Count > 0)
-        {
-            sb.AppendLine("\n## 关联主线话题");
-            foreach (var t in matchedTopics)
-            {
-                sb.AppendLine($"\n### [{t.Category}] {SafeText(t.Title)} (`{t.TopicId}` · {t.Status} · {t.LastActivity.LocalDateTime:MM-dd HH:mm})");
-                if (!string.IsNullOrWhiteSpace(t.ContextSummary))
-                    sb.AppendLine("背景：" + SafeText(t.ContextSummary));
-                if (t.DoneItems.Count > 0)
-                {
-                    sb.AppendLine("已完成：");
-                    foreach (var d in t.DoneItems) sb.AppendLine($"- ✓ {SafeText(d)}");
-                }
-                if (t.NextGoals.Count > 0)
-                {
-                    sb.AppendLine("待推进下一步：");
-                    foreach (var g in t.NextGoals) sb.AppendLine($"- [ ] {SafeText(g)}");
-                }
-            }
-        }
-
-        // 3. Recent sessions touching this project across all agents
-        var recentSessions = sessions
-            .Where(s => projectSessionIds.Contains(s.Id))
-            .OrderByDescending(s => s.LastActivity)
-            .Take(6)
-            .ToList();
-
-        if (recentSessions.Count > 0)
-        {
-            sb.AppendLine("\n## 近期关联会话（可用 get_session_transcript 读取详情）");
-            foreach (var s in recentSessions)
-            {
-                sb.AppendLine($"- `{s.Id}` | {s.Source} | {s.LastActivity.LocalDateTime:MM-dd HH:mm} | {SafeText(s.Title)}");
-            }
-        }
-
-        if (matchedDirs.Count == 0 && matchedTopics.Count == 0 && recentSessions.Count == 0)
-        {
-            sb.AppendLine("\n未找到与该项目直接匹配的记录。建议先调用 get_current_focus 或 search_memory 查看可用话题与会话。");
-        }
-
-        return (sb.ToString().Trim(), false);
+        var rows=provider?.Invoke()??SessionReader.Scan().Sessions;
+        return allowed==null?rows:rows.Where(s=>allowed.Contains(s.Id)).ToArray();
     }
 
     private static (string Text, bool IsError) ToolSearchMemory(
@@ -533,7 +513,7 @@ internal static class McpServer
         int limit = Math.Clamp(args["limit"]?.GetValue<int>() ?? 10, 1, 30);
         var cutoff = DateTimeOffset.Now.AddDays(-days);
 
-        var sessions = sessionProvider is not null ? sessionProvider() : SessionReader.Scan().Sessions;
+        var sessions = History(dataDir,args,sessionProvider);
         var hits = new List<object>();
 
         foreach (var s in sessions.OrderByDescending(x => x.LastActivity))
@@ -573,7 +553,7 @@ internal static class McpServer
     }
 
     private static (string Text, bool IsError) ToolGetSessionTranscript(
-        JsonObject args,
+        string dataDir,JsonObject args,
         Func<IReadOnlyList<SessionRecord>>? sessionProvider)
     {
         var sessionId = args["sessionId"]?.GetValue<string>()?.Trim() ?? "";
@@ -581,7 +561,7 @@ internal static class McpServer
             return ("Missing required parameter: sessionId", true);
 
         int maxTurns = Math.Clamp(args["maxTurns"]?.GetValue<int>() ?? 12, 1, 30);
-        var sessions = sessionProvider is not null ? sessionProvider() : SessionReader.Scan().Sessions;
+        var sessions = History(dataDir,args,sessionProvider);
         var session = sessions.FirstOrDefault(s =>
             string.Equals(s.Id, sessionId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(s.RawSessionId, sessionId, StringComparison.OrdinalIgnoreCase));
@@ -834,7 +814,7 @@ internal static class McpServer
             .Where(p => string.IsNullOrWhiteSpace(category)
                         || string.Equals(p.Category, category, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(p => p.Locked)
-            .ThenByDescending(p => p.UpdatedAt).ToArray();
+            .ThenByDescending(p => p.UpdatedAt).DistinctBy(p=>p.Rule.Trim()).ToArray();
         var items = filtered.Select(p => new
             {
                 id = p.Id,
@@ -850,12 +830,48 @@ internal static class McpServer
 
         var obj = new
         {
-            layer = "L4 · 个人偏好",
+            layer = "个人偏好",
             count = items.Length,
-            preferences = items,
-            markdown = PreferenceDistributor.BuildMarkdownBlock(filtered)
+            preferences = items
         };
         return (JsonSerializer.Serialize(obj, PrettyJson), false);
+    }
+
+    private static (string Text,bool IsError) ToolUpsertProject(string dataDir,JsonObject args)
+    {
+        var store=new MemoryStore(dataDir);
+        var doc=store.ReloadLatest();
+        if(doc==null || string.IsNullOrWhiteSpace(args["cwd"]?.GetValue<string>()))
+            return ("缺少当前目录或记忆不可用",true);
+        var targets=Resolve(doc,args);
+        if(targets.Length!=1)return ("无法唯一识别项目，未写入偏好",true);
+        var target=targets[0];
+        var title=SafeText(args["title"]?.GetValue<string>());
+        var rule=SafeText(args["rule"]?.GetValue<string>());
+        if(title.Length is <2 or >60 || rule.Length is <4 or >2400 ||
+            DisclosureFilter.Clean(title)!=title || DisclosureFilter.Clean(rule)!=rule ||
+            (title+rule).Contains("[已脱敏]"))return ("请提供不含敏感信息或本地路径的偏好",true);
+        var source=args["source"]?.GetValue<string>() switch
+        {
+            "Claude" or "Claude Code"=>"Claude Code", "Codex"=>"Codex", "Antigravity"=>"Antigravity", _=>"MCP"
+        };
+        var w=doc.Work;
+        var copyRoot=ProjectGroups.RootFor(target,ScopePath(args));
+        if(copyRoot==null)return ("当前目录不明确",true);
+        var key="mcp:"+EvidenceIndex.Hash(target.Id+"/"+copyRoot.ToUpperInvariant()+"/"+title.ToUpperInvariant());
+        var old=w.Facts.FirstOrDefault(f=>f.OriginKey==key);
+        if(w.Facts.Any(f=>f.DirectionId==target.Id && f!=old && (f.CopyRoot==null || f.CopyRoot.Equals(copyRoot,StringComparison.OrdinalIgnoreCase)) && f.Title.Equals(title,StringComparison.OrdinalIgnoreCase)) ||
+            old is { Locked:true } or { Shared:false } || w.RetiredFacts.Any(f=>f.Fact.OriginKey==key))
+            return ("已有受保护或同名的偏好，未覆盖",true);
+        if(old?.Text==rule)return ("项目偏好未变化",false);
+        var fact=new SceneFact(key,EvidenceIndex.Hash(rule),target.Id,"项目偏好",title,rule,source,CopyRoot:copyRoot);
+        if(old!=null)w.Facts[w.Facts.IndexOf(old)]=fact;
+        else w.Facts.Add(fact);
+        target.Revision++;
+        w.Audit.Add($"{DateTime.Now:g} · MCP · 项目偏好 · {target.Id}");
+        if(!store.Save(doc))return ("项目已变化，未保存",true);
+        MemoryStore.NotifyExternalChange();
+        return ("已保存到当前项目",false);
     }
 
     private static (string Text,bool IsError) ToolRetire(string dataDir,JsonObject args)
@@ -904,7 +920,7 @@ internal static class McpServer
                 m.Work.Preferences.Count(p=>string.Equals(p.Title.Trim(),title,StringComparison.OrdinalIgnoreCase))!=1)
                 return ("请在桌面端核对偏好状态与来源",true);
             if (existing.Locked)
-                return ($"L4 偏好「{existing.Title}」已被用户锁定，无法被 Agent 覆盖。", true);
+                return ($"个人偏好「{existing.Title}」已被用户锁定，无法被 Agent 覆盖。", true);
             existing.Rule = rule;
             existing.Category = category;
             existing.Source = source;
@@ -928,7 +944,7 @@ internal static class McpServer
             action = "created";
         }
 
-        m.Work.Audit.Add($"{DateTime.Now:g} · MCP({source}) {(action == "created" ? "新增" : "更新")} L4 偏好：{title}");
+        m.Work.Audit.Add($"{DateTime.Now:g} · MCP({source}) {(action == "created" ? "新增" : "更新")} 个人偏好：{title}");
         m.UpdatedAt = DateTimeOffset.Now;
 
         if (!store.Save(m))
@@ -943,7 +959,7 @@ internal static class McpServer
             title = existing.Title,
             rule = existing.Rule,
             source = existing.Source,
-            message = $"已{(action == "created" ? "收录" : "更新")}到 L4 个人偏好层并实时同步至桌面悬浮窗。"
+            message = $"已{(action == "created" ? "收录" : "更新")}到个人偏好并实时同步至桌面悬浮窗。"
         }, PrettyJson), false);
     }
 

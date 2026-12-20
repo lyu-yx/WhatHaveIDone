@@ -36,10 +36,10 @@
     <Button Margin="0,0,6,6" Padding="10,7" Content="方向档案" Click="Navigate" Tag="0"/>
     <Button Margin="0,0,6,6" Padding="10,7" Content="查找证据" Click="Navigate" Tag="1"/>
     <Button Margin="0,0,6,6" Padding="10,7" Content="整理与审阅" Click="Navigate" Tag="2"/>
-    <Button Margin="0,0,6,6" Padding="10,7" Content="交接预览" Click="Navigate" Tag="3"/>
+    <Button Margin="0,0,6,6" Padding="10,7" Content="项目偏好" Click="Navigate" Tag="3"/>
     <Button Margin="0,0,6,6" Padding="10,7" Content="来源绑定" Click="Navigate" Tag="5"/>
     <Button Margin="0,0,6,6" Padding="10,7" Content="记录与设置" Click="Navigate" Tag="4"/>
-    <TextBlock Text="看结论无需调用模型。&#x0a;&#x0a;Dreaming 会对照资料，提出判断和下一步。草稿采纳后才进入交接单。" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="6,12,8,0"/>
+    <TextBlock Text="看结论无需调用模型。&#x0a;&#x0a;Dreaming 会对照资料，提出判断和下一步。草稿采纳后才写入项目。" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="6,12,8,0"/>
    </StackPanel>
    <Border Grid.Column="1" Background="{DynamicResource CardBgBrush}" CornerRadius="14" Padding="18,12">
     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="Body" Margin="0,0,8,0"/></ScrollViewer>

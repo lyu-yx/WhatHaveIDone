@@ -30,6 +30,8 @@ internal static class McpTests
             LastActivity = DateTimeOffset.Now
         });
         PriorityBoard.Add(doc, "完成 ICIR 交叉验证脚本", "前沿探索", "topic-quant");
+        SceneSyncEngine.Sync(doc);
+        doc.Work.Directions.Single().WorkspaceRoots.Add(@"D:\QuantLab");
         check(guiStore.Save(doc), "mcp seed store save");
 
         SessionRecord[] fakeSessions =
@@ -64,19 +66,21 @@ internal static class McpTests
 
         var listResp = Call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         var tools = listResp["result"]?["tools"]?.AsArray();
-        check(tools is not null && tools.Count == 11, "mcp lists all 11 tools");
+        check(tools is not null && tools.Count == 12, "mcp lists all 12 tools");
 
         // 2. get_current_focus & list_topics
         var focusResp = Call("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_current_focus","arguments":{}}}""");
         var focusText = focusResp["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
-        check(focusText.Contains("量化多因子回测框架") && focusText.Contains("完成 ICIR 交叉验证脚本"), "mcp get_current_focus");
+        check(focusText.Contains("量化多因子回测框架") && !focusText.Contains("完成 ICIR 交叉验证脚本"), "unscoped focus has directory only");
+        var scoped=Call("""{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"get_current_focus","arguments":{"cwd":"D:/QuantLab/reports"}}}""");
+        check(scoped["result"]?["content"]?[0]?["text"]?.GetValue<string>().Contains("完成 ICIR 交叉验证脚本")==true,"scoped focus includes current todo");
 
-        var topicsResp = Call("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_topics","arguments":{"category":"前沿探索"}}}""");
+        var topicsResp = Call("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_topics","arguments":{"category":"前沿探索","cwd":"D:/QuantLab"}}}""");
         var topicsText = topicsResp["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
         check(topicsText.Contains("topic-quant") && topicsText.Contains("整理因子相关性热力图"), "mcp list_topics filter");
 
         // 3. get_project_briefing & search_memory (verify secret redaction!) & get_session_transcript
-        var briefResp = Call("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_project_briefing","arguments":{"project":"QuantLab"}}}""");
+        var briefResp = Call("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_project_briefing","arguments":{"project":"量化多因子回测框架"}}}""");
         var briefText = briefResp["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
         check(briefText.Contains("量化多因子回测框架") && briefText.Contains("sess-quant-1"), "mcp get_project_briefing");
 

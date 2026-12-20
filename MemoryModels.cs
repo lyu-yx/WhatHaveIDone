@@ -212,6 +212,8 @@ internal sealed class AppSettings
     public bool AutoHideWhenDocked { get; set; } = true;
     public string CollapsedStyle { get; set; } = "Hidden"; // Hidden | Hairline
     public int AutoSyncIntervalMinutes { get; set; } = 10;
+    public bool EnableHistoryDream {get;set;}
+    public bool EnableChineseSummaries { get; set; }
     public bool EnableAutoDream { get; set; }
     public int BackgroundEstimatedTokenBudget { get; set; }
     public decimal MemoryMonthlyUsd {get;set;} = 8m;

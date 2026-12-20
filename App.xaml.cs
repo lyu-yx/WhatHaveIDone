@@ -16,6 +16,7 @@ public partial class App : Application
 
     private Mutex? _mutex;
     private EventWaitHandle? _wakeEvent;
+    private EventWaitHandle? _mcpReadEvent;
     private EventWaitHandle? _memoryChangedEvent;
     private MainWindow? _mainWindow;
 
@@ -106,13 +107,18 @@ public partial class App : Application
         wakeThread.Start();
 
         _memoryChangedEvent = new EventWaitHandle(false, EventResetMode.AutoReset, MemoryStore.MemoryChangedEventName);
+        _mcpReadEvent = new EventWaitHandle(false, EventResetMode.AutoReset, MemoryStore.McpReadEventName);
+        WaitHandle[] notifications = [_memoryChangedEvent, _mcpReadEvent];
         var memThread = new Thread(() =>
         {
             try
             {
-                while (_memoryChangedEvent.WaitOne())
+                while (true)
                 {
-                    Dispatcher.BeginInvoke(() => _mainWindow?.ReloadFromExternalChange());
+                    if (WaitHandle.WaitAny(notifications) == 0)
+                        Dispatcher.BeginInvoke(() => _mainWindow?.ReloadFromExternalChange());
+                    else
+                        Dispatcher.BeginInvoke(() => _mainWindow?.MarkMcpRead());
                 }
             }
             catch { }
@@ -216,6 +222,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { _wakeEvent?.Dispose(); } catch { }
+        try { _mcpReadEvent?.Dispose(); } catch { }
         try { _memoryChangedEvent?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }
         try { _mutex?.Dispose(); } catch { }

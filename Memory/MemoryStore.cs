@@ -12,6 +12,8 @@ internal sealed class MemoryStore(string root)
     internal const string StoreMutexName = "Local\\WhatHaveIDone.MemoryStore.v5";
     internal const string MemoryChangedEventName = "Local\\WhatHaveIDone.MemoryChanged.v5";
 
+    internal const string McpReadEventName = @"Local\WhatHaveIDone.McpRead.v5";
+
     internal string Folder => Path.Combine(root,"MemoryV5");
     private string Pointer => Path.Combine(Folder,"current.json");
     private string Generations => Path.Combine(Folder,"generations");
@@ -72,6 +74,7 @@ internal sealed class MemoryStore(string root)
             LegacyImporter.Validate(loaded);
             var excluded = Read<string[]>(Path.Combine(Folder, "excluded.json")) ?? [];
             loaded.Work.Forgotten.UnionWith(excluded);
+            loaded.Work.Facts.RemoveAll(f=>f.EvidenceIds?.Any(loaded.Work.Forgotten.Contains)==true);
             loaded.Work.PreferenceIdeas.RemoveAll(p=>p.Sources.Any(loaded.Work.Forgotten.Contains));
             loaded.Work.Preferences.RemoveAll(p=>p.EvidenceIds.Any(loaded.Work.Forgotten.Contains));
             loaded.Work.Notes.RemoveAll(n => n.Sources.Any(loaded.Work.Forgotten.Contains));
@@ -132,6 +135,7 @@ internal sealed class MemoryStore(string root)
                     LegacyImporter.Validate(loaded);
                     var excluded=Read<string[]>(Path.Combine(Folder,"excluded.json"))??[];
                     loaded.Work.Forgotten.UnionWith(excluded);
+                    loaded.Work.Facts.RemoveAll(f=>f.EvidenceIds?.Any(loaded.Work.Forgotten.Contains)==true);
                     loaded.Work.PreferenceIdeas.RemoveAll(p=>p.Sources.Any(loaded.Work.Forgotten.Contains));
                     loaded.Work.Preferences.RemoveAll(p=>p.EvidenceIds.Any(loaded.Work.Forgotten.Contains));
                     loaded.Work.Notes.RemoveAll(n=>n.Sources.Any(loaded.Work.Forgotten.Contains));

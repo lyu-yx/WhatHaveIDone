@@ -242,7 +242,10 @@ internal static class PreferenceDistributor
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var claudeMd = Path.Combine(home, ".claude", "CLAUDE.md");
         var codexMd = Path.Combine(home, ".codex", "AGENTS.md");
-        var geminiMd = Path.Combine(home, ".gemini", "GEMINI.md");
+        var agConfigMd = Path.Combine(home, ".gemini", "config", "GEMINI.md");
+        var geminiMd = File.Exists(agConfigMd) || Directory.Exists(Path.Combine(home, ".gemini", "config"))
+            ? agConfigMd
+            : Path.Combine(home, ".gemini", "GEMINI.md");
         return DistributeToPaths(preferences, claudeMd, codexMd, geminiMd);
     }
 

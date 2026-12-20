@@ -20,8 +20,18 @@ internal sealed class Workspace
     public List<string> Audit { get; set; } = [];
     public List<string> LastSelection { get; set; } = [];
     public DateTimeOffset LastDream { get; set; }
+    public DateTimeOffset LastPreferenceDream { get; set; }
+    public DateTimeOffset LastConsolidation { get; set; }
+    public string ConsolidationFingerprint { get; set; } = "";
+    public List<RetiredSceneFact> RetiredFacts { get; set; } = [];
     public HashSet<string> Forgotten { get; set; } = [];
     public Dictionary<string,string> ProjectAliases { get; set; } = [];
+    // Display groups never move source records or change directory ownership.
+    public Dictionary<string,string> ProjectParents { get; set; } = [];
+    public HashSet<string> SeparateProjects { get; set; } = [];
+    public Dictionary<string,string> ProjectDomains { get; set; } = [];
+    public Dictionary<string,HistorySlice> CodexHistory { get; set; } = [];
+    public Dictionary<string,ChineseSummary> ChineseSummaries { get; set; } = [];
     public List<DirectionMerge> Merges { get; set; } = [];
     public List<UserPreference> Preferences { get; set; } = [];
     public HashSet<string> DismissedPreferences { get; set; } = [];
@@ -77,6 +87,7 @@ internal sealed class Workspace
         if(Notes.Any(x=>x.Locked && x.Sources.Any(keys.Contains)) || Preferences.Any(p=>p.Locked && p.EvidenceIds.Any(keys.Contains)))
             throw new InvalidOperationException("请先解除关联笔记的锁定");
         Forgotten.UnionWith(keys);
+        Facts.RemoveAll(f=>f.EvidenceIds?.Any(keys.Contains)==true);
         PreferenceIdeas.RemoveAll(i=>i.Sources.Any(keys.Contains));
         Preferences.RemoveAll(p=>p.EvidenceIds.Any(keys.Contains));
         foreach(var x in Core.Where(x=>x.Sources.Any(keys.Contains))){Curated.Remove(x.Id);Summaries.Remove(x.Id);}
@@ -97,6 +108,9 @@ internal sealed class Direction
     public string? LinkedTopicId { get; set; }
     public bool Dormant { get; set; }
     public HashSet<string> Sessions { get; set; } = [];
+    public Dictionary<string,string> SessionRoots { get; set; } = [];
+    public string? NativeRoot { get; set; }
+    public HashSet<string> WorkspaceRoots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? CurrentCopy { get; set; }
     public List<string> Projects { get; set; } = [];
     public HashSet<string> Materials { get; set; } = [];
@@ -158,4 +172,6 @@ internal sealed class UserPreference
 internal enum PreferenceState { Active, ExitCandidate, Retired }
 
 internal sealed record SceneFact(string OriginKey, string Hash, string DirectionId,
-    string Kind, string Title, string Text, string Source, string? Path = null, bool Shared = true);
+    string Kind, string Title, string Text, string Source, string? Path = null, bool Shared = true, bool Locked = false, string? CopyRoot = null, string[]? EvidenceIds = null);
+
+internal sealed record RetiredSceneFact(SceneFact Fact, string Reason, DateTimeOffset RetiredAt);

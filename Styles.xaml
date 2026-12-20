@@ -10,7 +10,6 @@
     <Geometry x:Key="IconPinGeometry">M9.8,2.1 L13.9,6.2 L12.7,7.4 L11.7,6.9 L8.9,9.7 L9.3,11.6 L8.1,12.8 L5.6,10.3 L2.4,13.5 L1.6,12.7 L4.8,9.5 L2.3,7.0 L3.5,5.8 L5.4,6.2 L8.2,3.4 L7.7,2.4 L8.9,1.2 Z</Geometry>
     <Geometry x:Key="IconSettingsGeometry">M2,4.5 L14,4.5 M2,11.5 L14,11.5 M5.5,2.5 L5.5,6.5 M10.5,9.5 L10.5,13.5</Geometry>
     <Geometry x:Key="IconMinimizeGeometry">M3,8 L13,8</Geometry>
-    <Geometry x:Key="IconCloseGeometry">M3.5,3.5 L12.5,12.5 M12.5,3.5 L3.5,12.5</Geometry>
     <Geometry x:Key="IconLockGeometry">M4.5,7 L11.5,7 C12.05,7 12.5,7.45 12.5,8 L12.5,13 C12.5,13.55 12.05,14 11.5,14 L4.5,14 C3.95,14 3.5,13.55 3.5,13 L3.5,8 C3.5,7.45 3.95,7 4.5,7 Z M5.5,7 L5.5,4.8 A2.5,2.5 0 0,1 10.5,4.8 L10.5,7</Geometry>
     <Geometry x:Key="IconSparkleGeometry">M8,1 L9.6,5.8 L14.5,7.5 L9.6,9.2 L8,14 L6.4,9.2 L1.5,7.5 L6.4,5.8 Z</Geometry>
 
@@ -41,7 +40,6 @@
     <SolidColorBrush x:Key="ActionBgBrush" Color="#0D9488" />
     <SolidColorBrush x:Key="ActionHoverBrush" Color="#14B8A6" />
     <SolidColorBrush x:Key="ActionTextBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="CloseHoverBrush" Color="#CCE44254" />
     <SolidColorBrush x:Key="StatusOkBrush" Color="#4ADE80" />
     <SolidColorBrush x:Key="StatusWarnBrush" Color="#FBBF24" />
     <SolidColorBrush x:Key="StatusOffBrush" Color="#788AA2" />
@@ -66,6 +64,32 @@
     <SolidColorBrush x:Key="DialogBgBrush" Color="#141B29" />
     <SolidColorBrush x:Key="DialogFieldBgBrush" Color="#0E131E" />
 
+    <Style x:Key="MemoryReadButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource BodyFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Header Icon Button -->
     <Style x:Key="HeaderIconButtonStyle" TargetType="Button">
         <Setter Property="Width" Value="28" />
@@ -87,25 +111,6 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- Close Button -->
-    <Style x:Key="CloseIconButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderIconButtonStyle}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7.5">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CloseHoverBrush}" />
-                            <Setter Property="Foreground" Value="White" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
