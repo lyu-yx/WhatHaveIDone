@@ -1,0 +1,342 @@
+<Window x:Class="WhatHaveIDone.MemoryHub"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="记忆与同步 · WhatHaveIDone"
+        Width="860" Height="680"
+        MinWidth="620" MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource DialogBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{StaticResource BodyFont}"
+        FontSize="13"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style TargetType="Button" BasedOn="{StaticResource SubtlePillButtonStyle}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="13,7"/>
+            <Setter Property="Margin" Value="0,4,8,4"/>
+        </Style>
+        <Style x:Key="HubPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryPillButtonStyle}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="15,7"/>
+            <Setter Property="Margin" Value="0,4,8,4"/>
+        </Style>
+        <Style x:Key="HubDangerSubtleButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#FFF1F2"/>
+            <Setter Property="Foreground" Value="#AC2449"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                                <TabPanel IsItemsHost="True" HorizontalAlignment="Left"/>
+                            </Border>
+                            <Border Grid.Row="1" Background="{DynamicResource DialogFieldBgBrush}"
+                                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Margin="0,14,0,0">
+                                <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabBd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2" Padding="{TemplateBinding Padding}" Margin="0,0,8,0">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabBd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabBd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Padding="22,20,22,15" Background="{DynamicResource DialogBgBrush}">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Style="{StaticResource HubPrimaryButton}" Click="RefreshClick"
+                        VerticalAlignment="Center" Margin="12,0,0,0" Content="刷新记录"/>
+                <Image Source="{StaticResource BrandMark}" Width="36" Height="36" Margin="0,0,14,0"/>
+                <StackPanel>
+                    <TextBlock Text="记忆与同步" FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text="查看同步记录，核对偏好变更，管理设备连接" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="0,3,0,0"/>
+                </StackPanel>
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Bottom" x:Name="Status" Margin="2,12,0,0" Text="等待刷新" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+            <TabControl SelectionChanged="PageChanged">
+                <TabItem Header="客户端活动">
+                    <Grid Margin="10,8,10,8">
+                        <DataGrid x:Name="GridLog"
+                                  IsReadOnly="True"
+                                  CanUserAddRows="False"
+                                  CanUserResizeRows="False"
+                                  AutoGenerateColumns="False"
+                                  RowHeight="38"
+                                  Background="{DynamicResource DialogFieldBgBrush}"
+                                  Foreground="{DynamicResource TextPrimaryBrush}"
+                                  RowBackground="Transparent"
+                                  HeadersVisibility="Column"
+                                  ColumnHeaderHeight="36"
+                                  GridLinesVisibility="Horizontal"
+                                  HorizontalGridLinesBrush="{DynamicResource DividerBrush}"
+                                  BorderThickness="0"
+                                  SelectionMode="Single"
+                                  SelectionUnit="FullRow">
+                            <DataGrid.ColumnHeaderStyle>
+                                <Style TargetType="DataGridColumnHeader">
+                                    <Setter Property="Padding" Value="12,6"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                    <Setter Property="FontSize" Value="12"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}"/>
+                                    <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                </Style>
+                            </DataGrid.ColumnHeaderStyle>
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.CellStyle>
+                                <Style TargetType="DataGridCell">
+                                    <Setter Property="BorderThickness" Value="0"/>
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.CellStyle>
+                            <DataGrid.Columns>
+                                <!-- Branded Client Column -->
+                                <DataGridTemplateColumn Header="客户端" MinWidth="120" Width="1.05*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                                <Border x:Name="ClientDot" Width="22" Height="22" CornerRadius="7" Background="{DynamicResource SurfaceSubtleBrush}" Margin="0,0,7,0">
+                                                    <Ellipse x:Name="InnerDot" Width="8" Height="8" Fill="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Version}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding Name}" Value="claude">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#FDF2EE"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#D97757"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="codex">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#EEF2F6"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#25304A"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="antigravity">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#EEF2FF"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#4F46E5"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="gemini">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#E0F2FE"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#0284C7"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="cursor">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#F3E8FF"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#7C3AED"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="copilot">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#ECFDF5"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#059669"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="windsurf">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#CCFBF1"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#0D9488"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Name}" Value="cage">
+                                                    <Setter TargetName="ClientDot" Property="Background" Value="#FEF3C7"/>
+                                                    <Setter TargetName="InnerDot" Property="Fill" Value="#D97706"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <!-- Pill Event Status Column -->
+                                <DataGridTemplateColumn Header="状态" MinWidth="106" Width="1*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="EventPill" CornerRadius="11" Padding="9,2.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" Background="{DynamicResource SurfaceSubtleBrush}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="EventDot" Width="5.5" Height="5.5" Fill="{DynamicResource TextMutedBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="EventText" Text="{Binding Event}" ToolTip="{Binding Event}" TextTrimming="CharacterEllipsis" MaxWidth="78" FontSize="11.8" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding Event}" Value="完整快照">
+                                                    <Setter TargetName="EventPill" Property="Background" Value="#DCFCE7"/>
+                                                    <Setter TargetName="EventDot" Property="Fill" Value="#16A34A"/>
+                                                    <Setter TargetName="EventText" Property="Foreground" Value="#15803D"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Event}" Value="增量更新">
+                                                    <Setter TargetName="EventPill" Property="Background" Value="#CCFBF1"/>
+                                                    <Setter TargetName="EventDot" Property="Fill" Value="#0D9488"/>
+                                                    <Setter TargetName="EventText" Property="Foreground" Value="#0F766E"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Event}" Value="MCP 读取">
+                                                    <Setter TargetName="EventPill" Property="Background" Value="#E0F2FE"/>
+                                                    <Setter TargetName="EventDot" Property="Fill" Value="#0284C7"/>
+                                                    <Setter TargetName="EventText" Property="Foreground" Value="#0369A1"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Event}" Value="无变化">
+                                                    <Setter TargetName="EventPill" Property="Background" Value="#EEF2FF"/>
+                                                    <Setter TargetName="EventDot" Property="Fill" Value="#6366F1"/>
+                                                    <Setter TargetName="EventText" Property="Foreground" Value="#4338CA"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTextColumn Header="检查时间" Binding="{Binding Checked}" MinWidth="116" Width="1*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="8,0"/>
+                                            <Setter Property="VerticalAlignment" Value="Center"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+
+                                <DataGridTextColumn Header="上次同步" Binding="{Binding Delivered}" MinWidth="116" Width="1*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="8,0"/>
+                                            <Setter Property="VerticalAlignment" Value="Center"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+
+                                <DataGridTextColumn Header="同步指纹" Binding="{Binding Version}" MinWidth="145" Width="1.4*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="8,0"/>
+                                            <Setter Property="VerticalAlignment" Value="Center"/>
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                            <Setter Property="ToolTip" Value="{Binding Version}"/>
+                                            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+                                            <Setter Property="FontSize" Value="11.2"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="ReviewTab" Header="待核对">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,18">
+                        <StackPanel x:Name="Reviews"/>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem Header="设备同步">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,18">
+                        <StackPanel>
+                            <!-- Private directory -->
+                            <Border Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="12" Padding="20,18" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="10,3" VerticalAlignment="Center">
+                                            <TextBlock Text="跨设备" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="通过私人同步目录交换偏好" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Foreground="{DynamicResource TextSecondaryBrush}" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12"
+                                               Text="在两台设备上选择同一个受信任的目录，每分钟交换一次偏好。聊天原文、项目记录和原生规则不会写入这个目录。"/>
+                                    <Border Background="{DynamicResource DialogFieldBgBrush}" CornerRadius="12" Padding="14,10" Margin="0,0,0,12">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Left" Text="同步目录：" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="Location" Text="尚未启用" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </Border>
+                                    <WrapPanel>
+                                        <Button Style="{StaticResource HubPrimaryButton}" Content="选择目录并启用" Click="Choose"/>
+                                        <Button Content="立即同步" Click="RefreshClick"/>
+                                        <Button Style="{StaticResource HubDangerSubtleButton}" Content="停止同步" Click="Disable"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Local virtual machine -->
+                            <Border Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="12" Padding="20,18" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="10,3" VerticalAlignment="Center">
+                                            <TextBlock Text="本机虚拟机" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="Cage 虚拟机双向交换" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Foreground="{DynamicResource TextSecondaryBrush}" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12"
+                                               Text="向已在线的本机 Cage 推送共享偏好，并拉取虚拟机账号目录中主动声明的 whid-share.json 建议。未标记的聊天与配置正文不回传。"/>
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <Button Content="同步本机 Cage" Click="CageClick"/>
+                                        <TextBlock Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="4,0,0,0"
+                                                   Text="离线时自动保留本地副本"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="共享范围仅限已开启共享的个人偏好。其他设备发来的建议需要你确认后才会生效。"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" LineHeight="21" Margin="4,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
+    </Border>
+</Window>

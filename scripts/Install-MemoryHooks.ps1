@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 param(
-    [string]$Build = (Join-Path $PSScriptRoot 'bin/Release/net10.0-windows'),
+    [string]$Build = (Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/net10.0-windows'),
     [ValidateSet('codex','claude','antigravity','gemini','cursor')]
     [string[]]$Clients = @('codex','claude','antigravity'),
     [ValidateSet('Install','Check','Remove')][string]$Mode='Install',

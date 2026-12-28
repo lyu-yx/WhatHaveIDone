@@ -38,13 +38,7 @@ public partial class MainWindow
     {
         Background=Ink("MemoryPaper"), BorderBrush=Ink(selected?"MemoryEdge":"MemoryLine"),
         BorderThickness=new Thickness(1), CornerRadius=new CornerRadius(12),
-        Child=content, Margin=new Thickness(0,0,0,10),
-        Effect=new System.Windows.Media.Effects.DropShadowEffect
-        {
-            Color=ThemeManager.IsDark?Color.FromRgb(4,10,20):Color.FromRgb(15,38,54),
-            Opacity=ThemeManager.IsDark?(selected?0.28:0.16):(selected?0.09:0.045),
-            BlurRadius=selected?14:9, ShadowDepth=selected?3:1.5, Direction=270
-        }
+        Child=content, Margin=new Thickness(0,0,0,12)
     };
 
     private static string Plain(string text) => Regex.Replace(text.Replace("**","").Replace("# ","").Replace("\u0060",""),@"\s+"," ").Trim();
@@ -202,19 +196,19 @@ public partial class MainWindow
                 if(_personalPage==personal)return;
                 _personalPage=personal;
                 MainScroll.ScrollToTop();
-                RenderCurrentTab(false);
+                RenderCurrentTab();
             },new Thickness(13,7,13,7));
             if(personal==_personalPage)
             {
-                item.Background=Ink("MemoryPaper");
+                item.Background=Ink("AccentSoft");
                 item.BorderBrush=Ink("MemoryEdge");
                 item.BorderThickness=new Thickness(1);
-                item.Foreground=Ink("TextPrimary");
+                item.Foreground=Ink("Accent");
                 item.FontWeight=FontWeights.SemiBold;
             }
             tabs.Children.Add(item);
         }
-        ContentHost.Children.Add(new Border { Child=tabs,Background=Ink("MemoryLine"), CornerRadius=new CornerRadius(11),
+        ContentHost.Children.Add(new Border { Child=tabs,Background=Ink("SurfaceSubtle"), CornerRadius=new CornerRadius(11),
             Padding=new Thickness(3),HorizontalAlignment=HorizontalAlignment.Left, Margin=new Thickness(0,3,0,0) });
         var status=new StackPanel {Orientation=Orientation.Horizontal,Margin=new Thickness(3,10,0,12)};
         bool available=_personalPage?personalRows.Any(p=>p.Visible):projects.Any(p=>p.Facts.Any(f=>f.Shared)||p.Notes.Length>0);

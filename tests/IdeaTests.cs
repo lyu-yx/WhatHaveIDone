@@ -49,7 +49,7 @@ internal static class IdeaTests
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Resources.MergedDictionaries.Add(new ResourceDictionary {
-            Source=new Uri("/WhatHaveIDone;component/Styles.xaml",UriKind.Relative)});
+            Source=new Uri("/WhatHaveIDone;component/UI/Styles.xaml",UriKind.Relative)});
         ThemeManager.Apply(app.Resources,true,.88);
         int checks=0;
         void Check(bool ok,string label)

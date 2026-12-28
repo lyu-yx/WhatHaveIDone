@@ -32,9 +32,9 @@
 在解压目录内用 PowerShell 7 运行。默认 Check 只检查配置。Install 添加本地 MCP 服务。Remove 只移除匹配本目录程序的条目。不要移动已注册的程序目录。
 
 ```powershell
-./Install-MemoryClients.ps1 -Client copilot -Mode Check
-./Install-MemoryClients.ps1 -Client windsurf -Mode Check
-./Install-MemoryClients.ps1 -Client opencode -Mode Check
+./scripts/Install-MemoryClients.ps1 -Client copilot -Mode Check
+./scripts/Install-MemoryClients.ps1 -Client windsurf -Mode Check
+./scripts/Install-MemoryClients.ps1 -Client opencode -Mode Check
 ```
 
 使用 VS Code User/mcp.json、Windsurf 的 ~/.codeium/windsurf/mcp_config.json、OpenCode 的 ~/.config/opencode/opencode.json。不同配置文件或客户端版本可能需要手动合并。MCP 模式通过 get_memory_changes 查询，无法保证每轮触发。Copilot 兼容 UserPromptSubmit 的本地环境还可使用 WhidMemoryHook.exe --memory-hook copilot，需自行确认相应宿主支持该事件。

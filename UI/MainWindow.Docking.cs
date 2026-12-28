@@ -236,6 +236,7 @@ public partial class MainWindow
 
     private void SnapToEdge(string side, string? monitorDevice, bool collapseImmediately, bool animate)
     {
+        animate &= Motion.Enabled;
         _slideAnimTimer.Stop();
         _slideGeneration++;
         var mon = WindowBackdropHelper.GetMonitorForWindowPhysical(this, monitorDevice);
@@ -279,6 +280,7 @@ public partial class MainWindow
 
     private void ExpandDockedSidebar(bool animate = true)
     {
+        animate &= Motion.Enabled;
         if (_settings.DockSide is not ("Left" or "Right")) return;
         if (!_isDockCollapsed && !_slideAnimTimer.IsEnabled && ExpandedMainGrid.Visibility == Visibility.Visible) return;
 
@@ -348,6 +350,7 @@ public partial class MainWindow
 
     private void CollapseDockedSidebar(bool animate = true)
     {
+        animate &= Motion.Enabled;
         if (_settings.DockSide is not ("Left" or "Right")) return;
         if (_isDockCollapsed && !_slideAnimTimer.IsEnabled) return;
 

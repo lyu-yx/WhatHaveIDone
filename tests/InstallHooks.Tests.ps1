@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 $ErrorActionPreference='Stop'
-$install=Join-Path $PSScriptRoot '../Install-MemoryHooks.ps1'
+$install=Join-Path $PSScriptRoot '../scripts/Install-MemoryHooks.ps1'
 $profilePath=Join-Path ([IO.Path]::GetTempPath()) ("whidtest-"+[guid]::NewGuid().ToString('N'))
 $all=@('codex','claude','antigravity','gemini','cursor')
 $options=@{Clients=$all;ProfileRoot=$profilePath}

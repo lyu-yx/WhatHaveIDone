@@ -232,7 +232,7 @@ public partial class MainWindow
         SyncButtonLabel.Text = "同步中";
         var spin = new RotateTransform();
         SyncGlyph.RenderTransform = spin;
-        if (SystemParameters.ClientAreaAnimation)
+        if (Motion.Enabled)
             spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.6))
                 { RepeatBehavior = RepeatBehavior.Forever });
         FooterStatusText.Text = $"正在同步 {prepared.SessionCount} 个活跃会话进展…";

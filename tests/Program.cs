@@ -391,7 +391,7 @@ internal static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
-            Source = new Uri("/WhatHaveIDone;component/Styles.xaml", UriKind.Relative)
+            Source = new Uri("/WhatHaveIDone;component/UI/Styles.xaml", UriKind.Relative)
         });
         ThemeManager.Apply(app.Resources, true, .8);
         var hub=new MemoryHub(dir,()=>new MemoryDocument(),()=>[],()=>"test",()=>Task.CompletedTask,_=>false);

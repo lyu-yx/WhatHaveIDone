@@ -25,7 +25,7 @@ try {
     try {
         dotnet restore '.\WhatHaveIDone.csproj' --configfile '.\NuGet.Config'
         if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed: $LASTEXITCODE" }
-        dotnet publish '.\WhatHaveIDone.csproj' -c Release --no-restore -o '.\release-stage-v4.0.0-rc.6'
+        dotnet publish '.\WhatHaveIDone.csproj' -c Release --no-restore -o '.\release'
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $LASTEXITCODE" }
     }
     finally { Pop-Location }
@@ -33,4 +33,4 @@ try {
 finally {
     foreach ($name in $overrides.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
 }
-Write-Host "Built: $(Join-Path $root 'release-stage-v4.0.0-rc.6\WhatHaveIDone.exe')"
+Write-Host "Built: $(Join-Path $root 'release\WhatHaveIDone.exe')"

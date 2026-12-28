@@ -133,6 +133,8 @@ public partial class MainWindow : Window
         LoadSettings();
         _mindMaps = MindMapEngine.Load(DataDir);
         InitializeComponent();
+        ExpandedMainGrid.SizeChanged += (_, e) =>
+            SettingsDrawer.MaxHeight = Math.Max(120, e.NewSize.Height - 230);
         StartExchange();
         if (_store.ReadOnly)
         {
@@ -272,6 +274,7 @@ public partial class MainWindow : Window
         _isLoaded = true;
         UpdatePinButtonVisual();
         UpdateDockVisuals();
+        if (SettingsDrawer.Visibility == Visibility.Visible) Motion.Reveal(SettingsDrawer);
         UpdateCollapsedStyleButtons();
         UpdateApiStatusVisual();
         UpdateTaskbarVisibility();
@@ -494,8 +497,8 @@ public partial class MainWindow : Window
     private void UpdateAgentChips()
     {
         var connected = _agentStatuses.Count(a => a.IsDetected);
-        var topicNote = _memory.Topics.Count > 0 ? $" · {_memory.Topics.Count} 个核心话题" : $" · 已连 {connected}/3 Agent";
-        HeaderSubtitle.Text = $"工作记忆{topicNote} · {_sessions.Count} 源会话";
+        var topicNote = _memory.Topics.Count > 0 ? $"{_memory.Topics.Count} 个话题" : $"已连接 {connected}/3";
+        HeaderSubtitle.Text = $"{topicNote}   ·   {_sessions.Count} 个会话";
 
         ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Claude Code"), ClaudeDot, ClaudeHalo, ClaudeChipText, ClaudeChip, "Claude");
         ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Codex"), CodexDot, CodexHalo, CodexChipText, CodexChip, "Codex");
@@ -507,7 +510,7 @@ public partial class MainWindow : Window
         if (st is null) return;
         var cageCount = shortName == "Claude" ? _sessions.Count(s => s.Source == "Claude · Cage") : 0;
         label.Text = !st.IsDetected
-            ? $"{shortName} 未发现"
+            ? $"{shortName} · —"
             : cageCount > 0
                 ? $"Claude · {st.TotalSessions - cageCount}+{cageCount} Cage"
                 : $"{shortName} · {st.TotalSessions}";
@@ -556,14 +559,7 @@ public partial class MainWindow : Window
         else if (TabTimeline.IsChecked == true) RenderTimelineView();
         else RenderSessionsView();
 
-        if (animateFade)
-        {
-            var fade = new DoubleAnimation(0.6, 1.0, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
-            ContentHost.BeginAnimation(OpacityProperty, fade);
-        }
+        if (animateFade) Motion.Reveal(ContentHost);
     }
 
     private void UpdateFooterBadges()
@@ -711,6 +707,7 @@ public partial class MainWindow : Window
         SettingsDrawer.Visibility = SettingsDrawer.Visibility == Visibility.Visible
             ? Visibility.Collapsed
             : Visibility.Visible;
+        if (SettingsDrawer.Visibility == Visibility.Visible) Motion.Reveal(SettingsDrawer);
         UpdateCollapsedStyleButtons();
         UpdateApiStatusVisual();
     }
@@ -765,6 +762,7 @@ public partial class MainWindow : Window
     private void Tab_Checked(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents || !_isLoaded) return;
+        MainScroll.ScrollToTop();
         RenderCurrentTab(animateFade: true);
     }
 

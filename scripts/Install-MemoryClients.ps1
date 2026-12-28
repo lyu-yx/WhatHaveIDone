@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('copilot','windsurf','opencode')][string]$Client,
     [ValidateSet('Check','Install','Remove')][string]$Mode='Check',
-    [string]$Program=(Join-Path $PSScriptRoot 'WhatHaveIDone.exe'),
+    [string]$Program=(if(Test-Path (Join-Path $PSScriptRoot 'WhatHaveIDone.exe')){Join-Path $PSScriptRoot 'WhatHaveIDone.exe'}else{Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/net10.0-windows/WhatHaveIDone.exe'}),
     [string]$ProfileRoot=$HOME
 )
 $ErrorActionPreference='Stop'

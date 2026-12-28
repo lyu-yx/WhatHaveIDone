@@ -28,7 +28,7 @@
 
 ```powershell
 dotnet build WhatHaveIDone.csproj -c Release
-pwsh -NoProfile -File ./Install-MemoryHooks.ps1
+pwsh -NoProfile -File ./scripts/Install-MemoryHooks.ps1
 ```
 
 * Codex 使用 ~/.codex/hooks.json 的 UserPromptSubmit。新定义须由用户在 Codex CLI 的 /hooks 中审核并信任。
@@ -47,9 +47,9 @@ pwsh -NoProfile -File ./Install-MemoryHooks.ps1
 用 PowerShell 7 在源码目录构建后执行。独立压缩包可直接将 -Build 指向解压后的程序目录。默认选择 codex、claude、antigravity。下面的命令演示如何单独管理新增的两个客户端。
 
 ```powershell
-./Install-MemoryHooks.ps1 -Mode Check -Clients gemini,cursor
-./Install-MemoryHooks.ps1 -Mode Install -Clients gemini,cursor -Build ./release-memory-adapters
-./Install-MemoryHooks.ps1 -Mode Remove -Clients gemini,cursor
+./scripts/Install-MemoryHooks.ps1 -Mode Check -Clients gemini,cursor
+./scripts/Install-MemoryHooks.ps1 -Mode Install -Clients gemini,cursor -Build ./release-memory-adapters
+./scripts/Install-MemoryHooks.ps1 -Mode Remove -Clients gemini,cursor
 ```
 
 Check 列出待改配置路径及程序是否存在，不检查客户端是否信任或实际触发。Install 更新共用的钩子程序，仅合并所选客户端的事件配置。Remove 移除该程序的对应命令，保留其他事件、共享程序、既有全局规则和记忆库。安装前预检格式，逐文件写入并备份原文件为 .whid-hooks.bak。修改多文件时若中途失败，可复查并重试。该脚本不改 MCP 注册。使用新工具 get_memory_changes 需让客户端指向本版程序并重启对应 MCP 服务。旧版 MCP 可与新版钩子共存。

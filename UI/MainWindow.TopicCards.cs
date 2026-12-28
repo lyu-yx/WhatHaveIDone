@@ -25,77 +25,6 @@ public partial class MainWindow
 {
     // ==================== CARDS WITH DIRECT AGENT JUMP & EVOLUTION ANIMATIONS ====================
 
-    private Border MakeHeroFocusCard(string title, string focusBody, IReadOnlyList<string> pills)
-    {
-        var border = new Border
-        {
-            Background = ThemeManager.GetBrush("FocusCardBgBrush"),
-            BorderBrush = (Brush)FindResource("FocusCardBorderBrush"),
-            BorderThickness = new Thickness(1.1),
-            CornerRadius = new CornerRadius(13),
-            Padding = new Thickness(14, 12, 14, 12),
-            Margin = new Thickness(0, 0, 0, 10)
-        };
-
-        var stack = new StackPanel();
-        var headRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        headRow.Children.Add(new WpfPath
-        {
-            Data = (Geometry)FindResource("IconSparkleGeometry"),
-            Fill = (Brush)FindResource("AccentBrush"),
-            Width = 12,
-            Height = 12,
-            Stretch = Stretch.Uniform,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0)
-        });
-        headRow.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontFamily = (FontFamily)FindResource("DisplayFont"),
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("AccentBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        stack.Children.Add(headRow);
-
-        stack.Children.Add(new TextBlock
-        {
-            Text = focusBody,
-            FontSize = 13.3,
-            LineHeight = 21.5,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        if (pills.Count > 0)
-        {
-            var pillRow = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
-            foreach (var p in pills)
-            {
-                var tag = new Border
-                {
-                    Background = ThemeManager.GetBrush("SurfaceSubtleBrush"),
-                    CornerRadius = new CornerRadius(5.5),
-                    Padding = new Thickness(6.5, 2, 6.5, 2),
-                    Margin = new Thickness(0, 0, 5, 3)
-                };
-                tag.Child = new TextBlock
-                {
-                    Text = p,
-                    FontSize = 10.2,
-                    Foreground = (Brush)FindResource("TextSecondaryBrush")
-                };
-                pillRow.Children.Add(tag);
-            }
-            stack.Children.Add(pillRow);
-        }
-
-        border.Child = stack;
-        return border;
-    }
-
     private bool _allPriorities;
     private bool _priorityHistory;
     private PriorityStepLink? _mergeFirst;
@@ -106,7 +35,7 @@ public partial class MainWindow
     private Button TodoButton(string caption,Action action)
     {
         var b=new Button{Content=caption,Style=(Style)FindResource("SubtlePillButtonStyle"),
-            FontSize=11,Padding=new Thickness(7,3,7,3),Margin=new Thickness(4,0,0,0)};
+            FontSize=12,Padding=new Thickness(7,4,7,4),Margin=new Thickness(4,0,0,0)};
         b.Click+=(_,_)=>action();
         return b;
     }
@@ -150,8 +79,8 @@ public partial class MainWindow
         HeaderButton(_priorityEditor?"取消":"＋ 添加",()=>{_priorityEditor=!_priorityEditor;RenderCurrentTab(false);});
         if(_memory.PreviousPriorities.Count+done.Count>0)
             HeaderButton(_priorityHistory?"收起记录":"历史",()=>{_priorityHistory=!_priorityHistory;RenderCurrentTab(false);});
-        header.Children.Add(new TextBlock{Text=$"优先待办   {pending.Count}",FontSize=13,
-            VerticalAlignment=VerticalAlignment.Center,FontWeight=FontWeights.SemiBold,Foreground=(Brush)FindResource("AccentBrush")});
+        header.Children.Add(new TextBlock{Text=$"优先待办   {pending.Count}",FontSize=15,
+            VerticalAlignment=VerticalAlignment.Center,FontWeight=FontWeights.SemiBold,Foreground=(Brush)FindResource("TextPrimaryBrush")});
         stack.Children.Add(header);
         if(_mergeFirst!=null && !pending.Contains(_mergeFirst))_mergeFirst=null;
         if(_mergeFirst!=null)
@@ -181,13 +110,16 @@ public partial class MainWindow
             input.Loaded+=(_,_)=>{input.Focus();input.CaretIndex=input.Text.Length;};
         }
         if(pending.Count==0&&!_priorityEditor)stack.Children.Add(MakeSectionLabel("添加需要办理的事，或从话题目标中点「＋」"));
+        bool showGroups = pending.Select(p => PriorityBoard.Category(_memory, p)).Distinct().Skip(1).Any();
         foreach(var group in pending.Take(_allPriorities?int.MaxValue:3).GroupBy(p=>PriorityBoard.Category(_memory,p)))
         {
-            stack.Children.Add(MakeSectionLabel(group.Key));
+            if (showGroups) stack.Children.Add(MakeSectionLabel(group.Key));
             foreach(var link in group)
             {
                 var line=new DockPanel();
                 var remove=TodoButton("移出",()=>{PriorityBoard.Remove(_memory,link);UpdateTodoBoard();});
+                remove.Background = Brushes.Transparent;
+                remove.Foreground = Ink("TextMuted");
                 remove.ToolTip="仅移出优先待办，原话题不变，可从历史恢复";
                 DockPanel.SetDock(remove,Dock.Right);
                 line.Children.Add(remove);
@@ -216,6 +148,8 @@ public partial class MainWindow
                         }
                         finally{_isModalDialogOpen=false;}
                     });
+                    merge.Background = Brushes.Transparent;
+                    merge.Foreground = Ink("TextMuted");
                     merge.IsEnabled=_mergeFirst==null||(_mergeFirst!=link&&PriorityBoard.Category(_memory,_mergeFirst)==group.Key);
                     DockPanel.SetDock(merge,Dock.Right);
                     line.Children.Add(merge);
@@ -268,7 +202,7 @@ public partial class MainWindow
         var affectedTopic = MemoryEngine.CompletePriorityLink(_memory, link);
         _memory.PriorityNextSteps = _memory.PriorityLinks.Where(p => !p.IsCompleted).Select(p => p.Text).ToList();
         SaveMemory();
-        await Task.Delay(415);
+        if (Motion.Enabled) await Task.Delay(Motion.ToggleMs);
         if (_isExiting || !ContentHost.Children.Contains(oldCard)) return;
 
         if (affectedTopic is not null)
@@ -289,7 +223,7 @@ public partial class MainWindow
         var affectedTopic = MemoryEngine.ReopenPriorityLink(_memory, link);
         _memory.PriorityNextSteps = _memory.PriorityLinks.Where(p => !p.IsCompleted).Select(p => p.Text).ToList();
         SaveMemory();
-        await Task.Delay(380);
+        if (Motion.Enabled) await Task.Delay(Motion.ToggleMs);
         if (_isExiting || !ContentHost.Children.Contains(oldCard)) return;
 
         if (affectedTopic is not null)
@@ -310,7 +244,7 @@ public partial class MainWindow
         bool touchedPriority = MemoryEngine.CompleteTopicGoal(_memory, topic, goalText);
         _memory.PriorityNextSteps = _memory.PriorityLinks.Where(p => !p.IsCompleted).Select(p => p.Text).ToList();
         SaveMemory();
-        await Task.Delay(415);
+        if (Motion.Enabled) await Task.Delay(Motion.ToggleMs);
         if (_isExiting || !ContentHost.Children.Contains(oldTopicCard)) return;
 
         if (touchedPriority)
@@ -336,7 +270,7 @@ public partial class MainWindow
         bool touchedPriority = MemoryEngine.ReopenTopicDoneItem(_memory, topic, doneText);
         _memory.PriorityNextSteps = _memory.PriorityLinks.Where(p => !p.IsCompleted).Select(p => p.Text).ToList();
         SaveMemory();
-        await Task.Delay(380);
+        if (Motion.Enabled) await Task.Delay(Motion.ToggleMs);
         if (_isExiting || !ContentHost.Children.Contains(oldTopicCard)) return;
 
         if (touchedPriority)
@@ -451,24 +385,20 @@ public partial class MainWindow
         };
         AttachHoverGlow(border, isProminent: false);
 
-        if (animPlan is { IsBrandNewTopic: true })
+        if (Motion.Enabled && animPlan is { IsBrandNewTopic: true })
         {
             var cardShift = new TranslateTransform(0, 12);
             border.RenderTransform = cardShift;
             border.Opacity = 0;
             border.Loaded += (_, _) =>
             {
-                border.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)));
-                cardShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(340))
+                border.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
+                cardShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(200))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 });
             };
         }
-
-        var outerGrid = new Grid();
-        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3.5) });
-        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var statusColorKey = topic.Status == "活跃中" ? "AccentBrush"
             : topic.Status == "进行中" ? "StatusOkBrush"
@@ -478,19 +408,7 @@ public partial class MainWindow
         var category = ResolveTopicCategory(topic);
         var (catBgKey, catBarKey, catFgKey) = GetCategoryBrushKeys(category);
 
-        var leftBar = new Border
-        {
-            CornerRadius = new CornerRadius(2),
-            Margin = new Thickness(0, 2, 0, 2),
-            Background = (Brush)FindResource(catBarKey),
-            Opacity = isActive ? 0.90 : 0.48
-        };
-        Grid.SetColumn(leftBar, 0);
-        outerGrid.Children.Add(leftBar);
-
-        var stack = new StackPanel { Margin = new Thickness(11, 0, 0, 0) };
-        Grid.SetColumn(stack, 1);
-        outerGrid.Children.Add(stack);
+        var stack = new StackPanel();
 
         // Row 1: Title + Quick Jump to Agent Button + Status Pill + Fold Chevron
         var header = new Grid
@@ -515,7 +433,7 @@ public partial class MainWindow
         {
             Text = topic.Title,
             FontFamily = (FontFamily)FindResource("DisplayFont"),
-            FontSize = 14.2,
+            FontSize = 15,
             LineHeight = 20.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
@@ -541,7 +459,7 @@ public partial class MainWindow
         jumpPill.Child = new TextBlock
         {
             Text = "↗ 跳转",
-            FontSize = 10.2,
+            FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("AccentBrush")
         };
@@ -573,12 +491,12 @@ public partial class MainWindow
         pillStack.Children.Add(new TextBlock
         {
             Text = topic.Status,
-            FontSize = 10.3,
+            FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource(isActive ? "AccentBrush" : "TextSecondaryBrush")
         });
         statusPill.Child = pillStack;
-        rightMeta.Children.Add(statusPill);
+
 
         rightMeta.Children.Add(new TextBlock
         {
@@ -604,7 +522,7 @@ public partial class MainWindow
             var archiveTxt = new TextBlock
             {
                 Text = "归档",
-                FontSize = 10.1,
+                FontSize = 11.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center
@@ -623,24 +541,27 @@ public partial class MainWindow
             archiveBtn.MouseLeftButtonUp += async (_, e) =>
             {
                 e.Handled = true;
-                var tt = border.RenderTransform as TranslateTransform ?? new TranslateTransform();
-                border.RenderTransform = tt;
-                border.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(210)));
-                tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 26, TimeSpan.FromMilliseconds(210))
+                if (Motion.Enabled)
                 {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-                });
+                    var tt = new TranslateTransform();
+                    border.RenderTransform = tt;
+                    border.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(150)));
+                    tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 10, TimeSpan.FromMilliseconds(150))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                    });
+                }
                 border.IsHitTestVisible = false;
                 MemoryEngine.ArchiveTopic(_memory, topic);
                 SaveMemory();
-                await Task.Delay(215);
+                if (Motion.Enabled) await Task.Delay(150);
                 if (_isExiting || !ContentHost.Children.Contains(border)) return;
                 FooterStatusText.Text = $"已归档「{topic.Title}」，可在「已归档」中找回";
                 RenderCurrentTab(animateFade: false);
             };
-            archiveBtn.Opacity = 0.52;
+            archiveBtn.Opacity = 0.82;
             border.MouseEnter += (_, _) => archiveBtn.Opacity = 1;
-            border.MouseLeave += (_, _) => archiveBtn.Opacity = 0.52;
+            border.MouseLeave += (_, _) => archiveBtn.Opacity = 0.82;
             rightMeta.Children.Add(archiveBtn);
         }
 
@@ -673,7 +594,7 @@ public partial class MainWindow
         catInner.Children.Add(new TextBlock
         {
             Text = category,
-            FontSize = 10.1,
+            FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource(catFgKey)
         });
@@ -689,12 +610,14 @@ public partial class MainWindow
             RenderCurrentTab(animateFade: false);
             e.Handled = true;
         };
+        statusPill.Margin = new Thickness(0, 0, 6, 2);
+        metaRow.Children.Add(statusPill);
         metaRow.Children.Add(catPill);
 
         metaRow.Children.Add(new TextBlock
         {
             Text = $"{FormatRelativeTime(topic.LastActivity)} · {topic.LastActivity.LocalDateTime:MM-dd HH:mm}",
-            FontSize = 10.8,
+            FontSize = 11.5,
             Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 2)
@@ -735,7 +658,7 @@ public partial class MainWindow
             var sessTxt = new TextBlock
             {
                 Text = $"{topic.SessionCount} 会话",
-                FontSize = 10.6,
+                FontSize = 11.5,
                 Foreground = ThemeManager.GetBrush("TextMutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -783,18 +706,16 @@ public partial class MainWindow
             {
                 var doneBox = new Border
                 {
-                    Background = (Brush)FindResource("DoneBoxBgBrush"),
-                    BorderBrush = (Brush)FindResource("DoneBoxBorderBrush"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(9.5),
-                    Padding = new Thickness(9, 8, 9, 6),
+                    BorderBrush = Ink("Divider"),
+                    BorderThickness = new Thickness(0, 1, 0, 0),
+                    Padding = new Thickness(0, 9, 0, 0),
                     Margin = new Thickness(0, 0, 0, topic.NextGoals.Count > 0 ? 8 : 0)
                 };
                 var doneStack = new StackPanel();
                 doneStack.Children.Add(new TextBlock
                 {
                     Text = "已完成",
-                    FontSize = 11.1,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = (Brush)FindResource("StatusOkBrush"),
                     Margin = new Thickness(2, 0, 0, 4)
@@ -822,17 +743,15 @@ public partial class MainWindow
             {
                 var goalBox = new Border
                 {
-                    Background = (Brush)FindResource("GoalBoxBgBrush"),
-                    BorderBrush = (Brush)FindResource("GoalBoxBorderBrush"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(9.5),
-                    Padding = new Thickness(9, 8, 9, 6)
+                    BorderBrush = Ink("Divider"),
+                    BorderThickness = new Thickness(0, 1, 0, 0),
+                    Padding = new Thickness(0, 9, 0, 0)
                 };
                 var goalStack = new StackPanel();
                 goalStack.Children.Add(new TextBlock
                 {
                     Text = "下一步目标",
-                    FontSize = 11.1,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = (Brush)FindResource("AccentBrush"),
                     Margin = new Thickness(2, 0, 0, 4)
@@ -851,11 +770,13 @@ public partial class MainWindow
                     if (animPlan is not null && animPlan.ReopenedGoalIndices.Contains(g))
                         AttachArrivalGlide(row, fromY: -26, emeraldGlow: false);
                     else if (animPlan is not null && animPlan.FreshGoalIndices.Contains(g))
-                        AttachFreshSlideIn(row, delayMs: 260 + g * 80);
+                        AttachFreshSlideIn(row, delayMs: 40 + g * 35);
 
                     var goalLine=new DockPanel();
                     var selected=_memory.PriorityLinks.Any(p=>p.UserSelected&&!p.IsCompleted&&p.TopicId==topic.TopicId&&p.BoundGoalText==capturedGoal);
                     var pin=TodoButton(selected?"移出":"＋",()=>TogglePriority(topic,capturedGoal));
+                    pin.Background = Brushes.Transparent;
+                    pin.Foreground = Ink("TextMuted");
                     pin.ToolTip=selected?"从优先待办移出":"加入优先待办";
                     DockPanel.SetDock(pin,Dock.Right);
                     goalLine.Children.Add(pin);
@@ -884,7 +805,7 @@ public partial class MainWindow
             }
         }
 
-        border.Child = outerGrid;
+        border.Child = stack;
         return border;
     }
 
@@ -897,48 +818,14 @@ public partial class MainWindow
             tooltip: "点击取消勾选，退回下一步目标",
             onToggle: onUncheckToTodo);
 
-        if (anim is null || anim.Kind == DoneAnimKind.Static)
+        if (!Motion.Enabled || anim is null || anim.Kind == DoneAnimKind.Static)
             return MakeInteractiveDone();
 
-        if (anim.Kind == DoneAnimKind.ManualCheckedArrive)
+        if (anim.Kind is DoneAnimKind.ManualCheckedArrive or DoneAnimKind.PromotedFromGoal)
         {
             var arrived = MakeInteractiveDone();
-            AttachArrivalGlide(arrived, fromY: 28, emeraldGlow: true);
+            AttachArrivalGlide(arrived, fromY: 8, emeraldGlow: true);
             return arrived;
-        }
-
-        if (anim.Kind == DoneAnimKind.PromotedFromGoal)
-        {
-            var container = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(ThemeManager.Highlight(true, 0))
-            };
-
-            var interactiveRow = MakeInteractiveDone();
-            var slideTransform = new TranslateTransform(0, 68);
-            container.RenderTransform = slideTransform;
-            container.Child = interactiveRow;
-
-            container.Loaded += async (_, _) =>
-            {
-                int baseDelay = staggerIndex * 110;
-                if (baseDelay > 0) await Task.Delay(baseDelay);
-
-                var glideUp = new DoubleAnimation(68, 0, TimeSpan.FromMilliseconds(540))
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-                };
-                slideTransform.BeginAnimation(TranslateTransform.YProperty, glideUp);
-
-                await Task.Delay(240);
-                var glowBrush = new SolidColorBrush(ThemeManager.Highlight(true, 46));
-                container.Background = glowBrush;
-                glowBrush.BeginAnimation(SolidColorBrush.ColorProperty,
-                    new ColorAnimation(ThemeManager.Highlight(true, 0), TimeSpan.FromMilliseconds(720)));
-            };
-
-            return container;
         }
 
         if (anim.Kind == DoneAnimKind.ReplacedOutdated && !string.IsNullOrWhiteSpace(anim.SourceOldText))
@@ -980,25 +867,25 @@ public partial class MainWindow
                 if (baseDelay > 0) await Task.Delay(baseDelay);
 
                 strikeScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(380))
+                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
                     {
                         EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                     });
                 oldRow.BeginAnimation(OpacityProperty,
-                    new DoubleAnimation(1.0, 0.42, TimeSpan.FromMilliseconds(360)));
+                    new DoubleAnimation(1.0, 0.42, TimeSpan.FromMilliseconds(190)));
 
-                await Task.Delay(500);
+                await Task.Delay(200);
 
-                var fadeOut = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(260));
+                var fadeOut = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(165));
                 fadeOut.Completed += (_, _) => oldWrapper.Visibility = Visibility.Collapsed;
                 oldWrapper.BeginAnimation(OpacityProperty, fadeOut);
                 oldTranslate.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(0, -8, TimeSpan.FromMilliseconds(260)));
+                    new DoubleAnimation(0, -8, TimeSpan.FromMilliseconds(165)));
 
                 newRow.BeginAnimation(OpacityProperty,
-                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(340)));
+                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200)));
                 newTranslate.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(360))
+                    new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(190))
                     {
                         EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                     });
@@ -1008,7 +895,7 @@ public partial class MainWindow
         }
 
         var freshRow = MakeInteractiveDone();
-        AttachFreshSlideIn(freshRow, delayMs: 120 + staggerIndex * 90);
+        AttachFreshSlideIn(freshRow, delayMs: 40 + staggerIndex * 35);
         return freshRow;
     }
 
@@ -1033,11 +920,6 @@ public partial class MainWindow
             ToolTip = tooltip
         };
 
-        var collapseScale = new ScaleTransform(1.0, 1.0);
-        rowShell.LayoutTransform = collapseScale;
-        var flightTranslate = new TranslateTransform(0, 0);
-        rowShell.RenderTransform = flightTranslate;
-
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1061,7 +943,7 @@ public partial class MainWindow
         var checkGlyph = new TextBlock
         {
             Text = "✓",
-            FontSize = 10.2,
+            FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = (Brush)FindResource(isChecked ? "StatusOkBrush" : "AccentBrush"),
             Opacity = isChecked ? 1.0 : 0.0,
@@ -1076,7 +958,7 @@ public partial class MainWindow
         var body = new TextBlock
         {
             Text = text,
-            FontSize = 12.4,
+            FontSize = 13,
             LineHeight = 19.6,
             Foreground = ThemeManager.GetBrush(isChecked
                 ? (strikeWhenChecked ? "TextMutedBrush" : "TextSecondaryBrush")
@@ -1133,92 +1015,30 @@ public partial class MainWindow
             checkGlyph.Opacity = isChecked ? 1.0 : 0.0;
         };
 
-        rowShell.MouseLeftButtonUp += async (_, e) =>
+        rowShell.MouseLeftButtonUp += (_, e) =>
         {
             if (isAnimating) return;
             isAnimating = true;
             e.Handled = true;
             onToggle();
+            if (!Motion.Enabled) return;
 
-            if (!isChecked)
+            var ink = (Brush)FindResource(isChecked ? "AccentBrush" : "StatusOkBrush");
+            checkBoxBorder.BorderBrush = ink;
+            checkBoxBorder.Background = (Brush)FindResource(isChecked ? "GoalBadgeBgBrush" : "DoneBadgeBgBrush");
+            checkGlyph.Foreground = ink;
+            checkGlyph.Opacity = isChecked ? 0 : 1;
+            if (isChecked) body.TextDecorations = null;
+            else strikeScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
+            var settle = new DoubleAnimation(.82, 1, TimeSpan.FromMilliseconds(130))
             {
-                // ---- CHECKING A TODO -> COMPLETED CHOREOGRAPHY ----
-                // 1. Immediate tactile emerald check spring pop + sweeping strikethrough
-                checkBoxBorder.Background = (Brush)FindResource("DoneBadgeBgBrush");
-                checkBoxBorder.BorderBrush = (Brush)FindResource("StatusOkBrush");
-                checkGlyph.Foreground = (Brush)FindResource("StatusOkBrush");
-                checkGlyph.Opacity = 1.0;
-
-                var pop = new DoubleAnimationUsingKeyFrames();
-                pop.KeyFrames.Add(new EasingDoubleKeyFrame(0.72, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(55))));
-                pop.KeyFrames.Add(new EasingDoubleKeyFrame(1.34, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(145))));
-                pop.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230))));
-                boxScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
-                boxScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
-
-                var flashBrush = new SolidColorBrush(ThemeManager.Highlight(true, 42));
-                rowShell.Background = flashBrush;
-
-                strikeScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                    });
-                body.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.58, TimeSpan.FromMilliseconds(190)));
-
-                await Task.Delay(210);
-
-                // 2. Glide smoothly toward target section while collapsing height cleanly
-                double targetOffset = strikeWhenChecked ? 22 : -30; // Downward in PriorityCard, Upward in TopicCard!
-                flightTranslate.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(0, targetOffset, TimeSpan.FromMilliseconds(210))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-                    });
-                rowShell.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(195)));
-                collapseScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                    new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(205))
-                    {
-                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-                    });
-
-            }
-            else
-            {
-                // ---- UNCHECKING COMPLETED -> RETURN TO TODO CHOREOGRAPHY ----
-                // 1. Uncheck spring morph (✓ disappears -> open cyan todo checkbox + bright primary ink)
-                checkBoxBorder.Background = (Brush)FindResource("GoalBadgeBgBrush");
-                checkBoxBorder.BorderBrush = (Brush)FindResource("AccentBrush");
-                checkGlyph.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(120)));
-                body.TextDecorations = null;
-                body.Foreground = (Brush)FindResource("TextPrimaryBrush");
-
-                var unpop = new DoubleAnimationUsingKeyFrames();
-                unpop.KeyFrames.Add(new EasingDoubleKeyFrame(0.68, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75))));
-                unpop.KeyFrames.Add(new EasingDoubleKeyFrame(1.20, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(170))));
-                unpop.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230))));
-                boxScale.BeginAnimation(ScaleTransform.ScaleXProperty, unpop);
-                boxScale.BeginAnimation(ScaleTransform.ScaleYProperty, unpop);
-
-                rowShell.Background = new SolidColorBrush(ThemeManager.Highlight(false, 38));
-
-                await Task.Delay(175);
-
-                // 2. Glide smoothly toward Todo section (downward in TopicCard, upward in PriorityCard) + collapse old slot
-                double targetOffset = strikeWhenChecked ? -22 : 30;
-                flightTranslate.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(0, targetOffset, TimeSpan.FromMilliseconds(210))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-                    });
-                rowShell.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(195)));
-                collapseScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                    new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(205))
-                    {
-                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-                    });
-
-            }
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            boxScale.BeginAnimation(ScaleTransform.ScaleXProperty, settle);
+            boxScale.BeginAnimation(ScaleTransform.ScaleYProperty, settle);
+            rowShell.BeginAnimation(OpacityProperty, new DoubleAnimation(1, .45, TimeSpan.FromMilliseconds(Motion.ToggleMs)));
         };
 
         return rowShell;
@@ -1226,6 +1046,8 @@ public partial class MainWindow
 
     private static void AttachArrivalGlide(Border row, double fromY, bool emeraldGlow)
     {
+        if (!Motion.Enabled) return;
+        fromY = Math.Clamp(fromY, -8, 8);
         var tt = row.RenderTransform as TranslateTransform ?? new TranslateTransform();
         tt.Y = fromY;
         row.RenderTransform = tt;
@@ -1240,16 +1062,16 @@ public partial class MainWindow
 
         row.Loaded += (_, _) =>
         {
-            row.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(260)));
+            row.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(165)));
             tt.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(fromY, 0.0, TimeSpan.FromMilliseconds(290))
+                new DoubleAnimation(fromY, 0.0, TimeSpan.FromMilliseconds(185))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 });
 
             var shimmer = new SolidColorBrush(startColor);
             row.Background = shimmer;
-            var fadeBg = new ColorAnimation(endColor, TimeSpan.FromMilliseconds(650));
+            var fadeBg = new ColorAnimation(endColor, TimeSpan.FromMilliseconds(310));
             fadeBg.Completed += (_, _) => row.Background = Brushes.Transparent;
             shimmer.BeginAnimation(SolidColorBrush.ColorProperty, fadeBg);
         };
@@ -1257,6 +1079,7 @@ public partial class MainWindow
 
     private static void AttachFreshSlideIn(UIElement element, int delayMs)
     {
+        if (!Motion.Enabled) return;
         var tt = new TranslateTransform(0, 9);
         element.RenderTransform = tt;
         element.Opacity = 0.0;
@@ -1266,8 +1089,8 @@ public partial class MainWindow
         {
             fe.Loaded += (_, _) =>
             {
-                fe.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300)) { BeginTime = begin });
-                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(9, 0, TimeSpan.FromMilliseconds(320))
+                fe.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(167)) { BeginTime = begin });
+                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(9, 0, TimeSpan.FromMilliseconds(200))
                 {
                     BeginTime = begin,
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -1307,7 +1130,7 @@ public partial class MainWindow
         var body = new TextBlock
         {
             Text = text,
-            FontSize = 12.4,
+            FontSize = 13,
             LineHeight = 19.8,
             Foreground = (Brush)FindResource(isGoal ? "TextPrimaryBrush" : "TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap

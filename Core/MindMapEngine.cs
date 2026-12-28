@@ -249,7 +249,7 @@ internal static class MindMapEngine
         drawingCanvas.Height = totalHeight;
 
         // 2. Render glowing Cubic Bezier curves first (behind nodes), then node cards
-        DrawTreeRecursive(drawingCanvas, rootItem, animateEntrance);
+        DrawTreeRecursive(drawingCanvas, rootItem, animateEntrance && Motion.Enabled);
 
         // Auto-center vertically inside viewport on initial render
         double available = resourceHost.ActualWidth > 0 ? resourceHost.ActualWidth : resourceHost.Width;
@@ -856,7 +856,7 @@ internal static class MindMapEngine
                 curve.Opacity = 0;
                 var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(child.Depth * 55)
+                    BeginTime = TimeSpan.FromMilliseconds(child.Depth * 32)
                 };
                 curve.BeginAnimation(UIElement.OpacityProperty, fade);
             }
@@ -869,13 +869,13 @@ internal static class MindMapEngine
 
         if (animate && item.Depth > 0)
         {
-            var tt = new TranslateTransform(-12, 0);
+            var tt = new TranslateTransform(-7, 0);
             item.Visual.RenderTransform = tt;
             item.Visual.Opacity = 0;
 
-            var delay = TimeSpan.FromMilliseconds(item.Depth * 55);
+            var delay = TimeSpan.FromMilliseconds(item.Depth * 32);
             var opAnim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { BeginTime = delay };
-            var xAnim = new DoubleAnimation(-12, 0, TimeSpan.FromMilliseconds(240))
+            var xAnim = new DoubleAnimation(-7, 0, TimeSpan.FromMilliseconds(240))
             {
                 BeginTime = delay,
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
