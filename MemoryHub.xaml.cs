@@ -135,19 +135,20 @@ public partial class MemoryHub : Window
         Reviews.Children.Clear();
         int count=0;
         static Brush Hex(string code)=>(SolidColorBrush)new BrushConverter().ConvertFromString(code)!;
-        Border CreateCard(string badgeText,string badgeBg,string badgeFg,string title,out StackPanel body)
+        Border CreateCard(string badgeText,string badgeBg,string badgeFg,string title,out StackPanel body,string surfaceBg="#F5F7FB")
         {
             body=new StackPanel();
-            var header=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,8)};
-            header.Children.Add(new Border{
-                Background=Hex(badgeBg),CornerRadius=new CornerRadius(6),Padding=new Thickness(7,2,7,2),Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center,
+            var header=new DockPanel{Margin=new Thickness(0,0,0,10)};
+            var pill=new Border{
+                Background=Hex(badgeBg),CornerRadius=new CornerRadius(99),Padding=new Thickness(10,3,10,3),Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center,
                 Child=new TextBlock{Text=badgeText,FontSize=11,FontWeight=FontWeights.SemiBold,Foreground=Hex(badgeFg)}
-            });
-            header.Children.Add(new TextBlock{Text=title,FontSize=14,FontWeight=FontWeights.SemiBold,Foreground=Hex("#142433"),TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});
+            };
+            DockPanel.SetDock(pill,Dock.Right);
+            header.Children.Add(pill);
+            header.Children.Add(new TextBlock{Text=title,FontSize=14.5,FontWeight=FontWeights.Bold,Foreground=Hex("#0F172A"),TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});
             body.Children.Add(header);
             var card=new Border{
-                Background=Hex("#F8FAFC"),BorderBrush=Hex("#DCE6EE"),BorderThickness=new Thickness(1),
-                CornerRadius=new CornerRadius(12),Padding=new Thickness(16,14,16,12),Margin=new Thickness(0,0,0,12),
+                Background=Hex(surfaceBg),CornerRadius=new CornerRadius(16),Padding=new Thickness(18,16,18,14),Margin=new Thickness(0,0,0,14),
                 Child=body
             };
             Reviews.Children.Add(card);
@@ -170,16 +171,15 @@ public partial class MemoryHub : Window
             count++;
             var ids=group.Select(p=>p.Id).ToArray();
             var versions=group.Select(MemoryFocus.Revision).ToArray();
-            CreateCard("同名冲突","#FEF3C7","#92400E",group.Key,out var cardBody);
+            CreateCard("同名冲突","#FFFFFF","#B45309",group.Key,out var cardBody,"#FEF7EC");
             foreach(var pref in group)
             {
                 var option=new Border{
-                    Background=Brushes.White,BorderBrush=Hex("#E2E8F0"),BorderThickness=new Thickness(1),
-                    CornerRadius=new CornerRadius(8),Padding=new Thickness(12,9,12,8),Margin=new Thickness(0,4,0,6)
+                    Background=Brushes.White,CornerRadius=new CornerRadius(12),Padding=new Thickness(14,11,14,10),Margin=new Thickness(0,4,0,6)
                 };
                 var optStack=new StackPanel();
-                optStack.Children.Add(new TextBlock{Text=pref.Source,FontSize=11.5,FontWeight=FontWeights.SemiBold,Foreground=Hex("#526675"),Margin=new Thickness(0,0,0,3)});
-                optStack.Children.Add(new TextBlock{Text=pref.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#1E2D3B"),Margin=new Thickness(0,0,0,8)});
+                optStack.Children.Add(new TextBlock{Text=pref.Source,FontSize=11.5,FontWeight=FontWeights.SemiBold,Foreground=Hex("#64748B"),Margin=new Thickness(0,0,0,3)});
+                optStack.Children.Add(new TextBlock{Text=pref.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#0F172A"),Margin=new Thickness(0,0,0,8)});
                 var panel=new WrapPanel();
                 ActionButton(panel,"采用这条，停用其他同名项",doc=>{
                     var rows=doc.Work.Preferences.Where(p=>p.Visible&&p.Title.Trim().Equals(group.Key,StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -197,18 +197,17 @@ public partial class MemoryHub : Window
         {
             count++;
             var badge=item.Direction==null?"共享建议":"项目笔记";
-            CreateCard(badge,"#E2F3F1","#0D7A71",item.Incoming.Title+" · "+item.Source,out var cardBody);
+            CreateCard(badge,"#FFFFFF",item.Direction==null?"#0F766E":"#4F46E5",item.Incoming.Title+" · "+item.Source,out var cardBody,item.Direction==null?"#EAF7F2":"#EFEFFC");
             if(item.Local!=null)
             {
                 cardBody.Children.Add(new Border{
-                    Background=Hex("#F1F5F9"),CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,6),
-                    Child=new TextBlock{Text="当前："+item.Local,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#526675"),FontSize=12.5}
+                    Background=Hex("#F8FAFC"),CornerRadius=new CornerRadius(10),Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,0,0,6),
+                    Child=new TextBlock{Text="当前："+item.Local,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#64748B"),FontSize=12.5}
                 });
             }
             cardBody.Children.Add(new Border{
-                Background=Brushes.White,BorderBrush=Hex("#CCE2E2"),BorderThickness=new Thickness(1),
-                CornerRadius=new CornerRadius(7),Padding=new Thickness(10,8,10,8),Margin=new Thickness(0,0,0,10),
-                Child=new TextBlock{Text="建议："+item.Incoming.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#162A36"),FontSize=13}
+                Background=Brushes.White,CornerRadius=new CornerRadius(11),Padding=new Thickness(13,10,13,10),Margin=new Thickness(0,0,0,10),
+                Child=new TextBlock{Text="建议："+item.Incoming.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#0F172A"),FontSize=13}
             });
             var panel=new WrapPanel();
             ActionButton(panel,item.Direction==null?"采纳为共享偏好":"加入项目记忆",doc=>MemoryExchange.Decide(doc,item,true),primary:true);
@@ -219,13 +218,16 @@ public partial class MemoryHub : Window
         if(count==0)
         {
             Reviews.Children.Add(new Border{
-                Background=Hex("#F8FAFC"),BorderBrush=Hex("#E2E8F0"),BorderThickness=new Thickness(1),
-                CornerRadius=new CornerRadius(12),Padding=new Thickness(24,28,24,28),
+                Background=Hex("#F2FAF7"),CornerRadius=new CornerRadius(18),Padding=new Thickness(28,36,28,36),
                 Child=new StackPanel{
                     HorizontalAlignment=HorizontalAlignment.Center,
                     Children={
-                        new TextBlock{Text="✓ 暂无待处理的冲突或建议",FontSize=14.5,FontWeight=FontWeights.SemiBold,Foreground=Hex("#0D7A71"),HorizontalAlignment=HorizontalAlignment.Center},
-                        new TextBlock{Text="跨设备偏好更新、Cage 主动回传与历史提炼建议会在此汇总等待确认。",FontSize=12,Foreground=Hex("#647888"),Margin=new Thickness(0,6,0,0),TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center}
+                        new Border{
+                            Width=42,Height=42,CornerRadius=new CornerRadius(14),Background=Hex("#CCFBF1"),Margin=new Thickness(0,0,0,12),
+                            Child=new TextBlock{Text="✓",FontSize=20,FontWeight=FontWeights.Bold,Foreground=Hex("#0F766E"),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}
+                        },
+                        new TextBlock{Text="当前没有待处理的冲突或建议",FontSize=15,FontWeight=FontWeights.Bold,Foreground=Hex("#0F172A"),HorizontalAlignment=HorizontalAlignment.Center},
+                        new TextBlock{Text="跨设备偏好更新、虚拟机回传与历史提炼建议都会汇总在这里等待你审批。",FontSize=12.5,Foreground=Hex("#64748B"),Margin=new Thickness(0,6,0,0),TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center}
                     }
                 }
             });

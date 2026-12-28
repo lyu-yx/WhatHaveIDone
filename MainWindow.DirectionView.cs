@@ -88,18 +88,24 @@ public partial class MainWindow
             "Antigravity"=>("AgTagBg","AgTagFg"),
             _=>("MemoryTag","MemoryMuted")
         };
-        var text=new TextBlock
+        var row=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
+        row.Children.Add(new Ellipse
         {
-            Text=label, FontSize=11.2, FontWeight=FontWeights.Medium,
+            Width=5.5, Height=5.5, Fill=Ink(fgKey),
+            Margin=new Thickness(0,0,5,0), VerticalAlignment=VerticalAlignment.Center
+        });
+        row.Children.Add(new TextBlock
+        {
+            Text=label, FontSize=11.2, FontWeight=FontWeights.SemiBold,
             Foreground=Ink(fgKey), TextWrapping=TextWrapping.NoWrap,
-            TextTrimming=TextTrimming.CharacterEllipsis, MaxWidth=92,
+            TextTrimming=TextTrimming.CharacterEllipsis, MaxWidth=86,
             VerticalAlignment=VerticalAlignment.Center
-        };
+        });
         return new Border
         {
-            Background=Ink(bgKey), CornerRadius=new CornerRadius(6),
-            Padding=new Thickness(7,1.5,7,1.5), VerticalAlignment=VerticalAlignment.Center,
-            Margin=new Thickness(7,0,0,0), ToolTip=rawSource, Child=text
+            Background=Ink(bgKey), CornerRadius=new CornerRadius(99),
+            Padding=new Thickness(8,2.5,8.5,2.5), VerticalAlignment=VerticalAlignment.Center,
+            Margin=new Thickness(7,0,0,0), ToolTip=rawSource, Child=row
         };
     }
 
