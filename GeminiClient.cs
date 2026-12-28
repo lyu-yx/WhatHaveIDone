@@ -83,7 +83,7 @@ internal static class GeminiClient
             var tag = item.IsNewToMemory
                 ? "新会话"
                 : string.IsNullOrWhiteSpace(item.ExistingTopicId)
-                    ? "增量"
+                    ? "未归类待重评"
                     : $"归属({item.ExistingTopicId})增量";
 
             var projHint = !string.IsNullOrWhiteSpace(s.ProjectName) && !SessionReader.IsNoisyFolderName(s.ProjectName)
@@ -140,8 +140,9 @@ internal static class GeminiClient
         sb.AppendLine("1. 逻辑清晰、干净利落，不要多余的括号补充说明：");
         sb.AppendLine("   - 用通顺、因果完整的自然中文直接陈述事实与目标，不要在标题或正文句子里加括号批注或生硬缩写。");
         sb.AppendLine("   - 严禁使用 `Desktop`、`scratch`、`Antigravity` 等目录名或用户原话当标题。");
-        sb.AppendLine("2. 按具体指令和目标拆分，跨周未完成独立事项必须完整保留（活跃话题总数支持 4–14 个）：");
-        sb.AppendLine("   - 会话和目录只是容器。每条用户指令独立识别目标，同一会话可以关联多个话题。用户明确换问题时新建话题，不能套用旧话题 ID。");
+        sb.AppendLine("2. 精准拆分与同类合并，跨周未完成独立事项必须完整保留（活跃话题总数支持 4–14 个）：");
+        sb.AppendLine("   - **一会话多事必拆分**：会话和目录只是容器。同一会话里如果用户先后推进了两个无关目标（例如先准备 A 公司面试、再准备 B 公司面试，或先整理材料、再修系统故障），必须拆分为各自独立的话题，并在两个话题的 `linkedSessionIds` 中都列出该会话 ID，严禁把不相关目标揉成一张卡片。");
+        sb.AppendLine("   - **同主线跨阶段应合并**：同一项目、同一求职公司或同一核心目标的不同阶段（例如某公司的笔试作答与真人面试准备、同一代码仓库的早期优化与新版本开发），应复用同一 `topicId` 或通过 `mergeTopics` 合并为同一张卡片，避免同一主线被拆成多张碎片卡片。");
         sb.AppendLine("   - **凡是尚未办结的独立事项，即便间隔了一两周没有新消息，也必须作为独立话题保留，严禁因时间较早而丢弃或填入 `removeTopicIds`！** 只有彻底办结且毫无后续待办的琐碎临时问答才可放入 `removeTopicIds`。");
         sb.AppendLine("3. 四个固定分类 `category`（必须严格四选一）：");
         sb.AppendLine("   - `日常工作`：常规工作与学业事务；");

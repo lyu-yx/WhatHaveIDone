@@ -94,8 +94,8 @@ internal static class SceneSyncEngine
                 b.AppendLine(item.State+" · "+item.Text);
         }
         var sessions=local?ProjectScope.UniqueSessions(w,d):ProjectScope.ScopedSessions(w,d,cwd);
-        foreach (var card in CoreDigest.Build(w,w.Core.Where(x=>sessions.Contains(x.Session) && x.Agent!="本人")).Take(5))
-            b.AppendLine($"任务 · {card.Content.Title} · {card.Content.Conclusion} ({card.Row.Session})");
+        foreach (var card in CoreDigest.SelectForBrief(w,w.Core.Where(x=>sessions.Contains(x.Session) && x.Agent!="本人"),limit:3))
+            b.AppendLine(CoreDigest.FormatBriefLine(card));
         foreach(var id in sessions.Take(5))b.AppendLine("会话 · "+id);
         var text = DisclosureFilter.Clean(b.ToString());
         if (d.CurrentCopy!=null && facts.Any(f=>f.Path==d.CurrentCopy) &&

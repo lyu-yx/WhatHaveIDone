@@ -66,7 +66,17 @@ internal static class McpTests
 
         var listResp = Call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         var tools = listResp["result"]?["tools"]?.AsArray();
-        check(tools is not null && tools.Count == 12, "mcp lists all 12 tools");
+        check(tools is not null && tools.Count == 13, "mcp lists all 13 tools");
+        JsonObject Poll(string? since=null,string cwd="D:/QuantLab")
+        {
+            var result=Call(JsonSerializer.Serialize(new {id=41,method="tools/call",
+                @params=new {name="get_memory_changes",arguments=new {sessionId="portable",cwd,since}}}));
+            return JsonNode.Parse(result["result"]!["content"]![0]!["text"]!.ToString())!.AsObject();
+        }
+        var snapshot=Poll();
+        var token=snapshot["version"]!.ToString();
+        check(snapshot["mode"]!.ToString()=="snapshot" && Poll(token)["mode"]!.ToString()=="unchanged",
+            "MCP version acknowledgement avoids reloading");
 
         // 2. get_current_focus & list_topics
         var focusResp = Call("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_current_focus","arguments":{}}}""");
@@ -74,6 +84,7 @@ internal static class McpTests
         check(focusText.Contains("量化多因子回测框架") && !focusText.Contains("完成 ICIR 交叉验证脚本"), "unscoped focus has directory only");
         var scoped=Call("""{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"get_current_focus","arguments":{"cwd":"D:/QuantLab/reports"}}}""");
         check(scoped["result"]?["content"]?[0]?["text"]?.GetValue<string>().Contains("完成 ICIR 交叉验证脚本")==true,"scoped focus includes current todo");
+        TestMemoryHook(Path.Combine(tempRoot,"hooks"),doc,check);
 
         var topicsResp = Call("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_topics","arguments":{"category":"前沿探索","cwd":"D:/QuantLab"}}}""");
         var topicsText = topicsResp["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
@@ -155,12 +166,32 @@ internal static class McpTests
               "mcp installer preserves antigravity mcp_config.json");
 
         // 8. L4 Cross-Agent Personal Preferences: agent write-back, read, lock protection, and safe Markdown distribution
+        var todoDelta=Poll(token);
+        check(todoDelta["mode"]!.ToString()=="delta" &&
+            todoDelta["upsert"]!.AsObject().Any(x=>x.Value!.ToString().Contains("补充样本外回测稳定性报告")),
+            "MCP delivery includes intervening todo changes");
+        token=todoDelta["version"]!.ToString();
         var prefUpsert = Call("""{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"upsert_user_preference","arguments":{"title":"回复风格与语言","rule":"默认使用简洁中文回答，代码路径提供可点击链接","category":"沟通偏好","source":"Claude Code"}}}""");
         check(prefUpsert["result"]?["isError"]?.GetValue<bool>() == false, "mcp upsert_user_preference creates L4 preference");
+        var delta=Poll(token);
+        check(delta["mode"]!.ToString()=="delta" && delta["upsert"]!.AsObject().Count==1 &&
+            Poll(token)["mode"]!.ToString()=="snapshot" &&
+            Poll(delta["version"]!.ToString(),"D:/Other")["match"]!.ToString()=="unmatched",
+            "MCP delivers one change, recovers a lost response and isolates other directories");
 
         var prefGet = Call("""{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_user_preferences","arguments":{"category":"沟通偏好"}}}""");
         var prefText = prefGet["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
         check(prefText.Contains("回复风格与语言") && prefText.Contains("Claude Code"), "mcp get_user_preferences returns L4 preference");
+        var revision=JsonNode.Parse(prefText)!["preferences"]![0]!["revision"]!.ToString();
+        JsonObject Update(string rule,string expected) => Call(JsonSerializer.Serialize(new
+        {
+            jsonrpc="2.0",id=123,method="tools/call",
+            @params=new {name="upsert_user_preference",arguments=new {title="回复风格与语言",rule,expectedRevision=expected}}
+        }));
+        check(Update("默认使用简洁中文回答，代码路径提供可点击链接。",revision)["result"]!["isError"]!.GetValue<bool>()==false &&
+            Update("过时写入应该失败",revision)["result"]!["isError"]!.GetValue<bool>() &&
+            Update("不允许新建同名", "new")["result"]!["isError"]!.GetValue<bool>(),
+            "reject stale cross-client preference updates and create collisions");
 
         var focusWithPref = Call("""{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_current_focus","arguments":{}}}""");
         var focusPrefText = focusWithPref["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
@@ -186,5 +217,157 @@ internal static class McpTests
               && claudeMdText.Contains("回复风格与语言")
               && claudeMdText.Split(PreferenceDistributor.StartMarker).Length == 2,
               "l4 preference distributor preserves existing rules idempotently");
+        check(PreferenceDistributor.EnableFocus(claudeMd) && PreferenceDistributor.EnableFocus(claudeMd),
+            "automatic focus installs idempotently");
+        PreferenceDistributor.DistributeToPaths([],claudeMd,null,null);
+        var rules=File.ReadAllText(claudeMd);
+        check(rules.Split("get_current_focus").Length==2 && !rules.Contains("回复风格与语言") &&
+            PreferenceDistributor.TryStrip(rules,out var native) && native.Contains("My Own Custom Rules") &&
+            !native.Contains("get_current_focus"),"focus survives redistribution without being imported");
+        File.WriteAllText(agMd,PreferenceDistributor.FocusStart+"unfinished");
+        check(!PreferenceDistributor.EnableFocus(agMd) && File.ReadAllText(agMd).EndsWith("unfinished"),
+            "broken focus marker preserved");
+        var ws=new Workspace();
+        ws.Preferences.Add(new(){Title="Shared",Rule="short answers password=abcdef"});
+        ws.Preferences.Add(new(){Title="Private",Rule="never export",Shared=false});
+        var cageSnapshot=AutoMemory.CageSnapshot(ws);
+        check(cageSnapshot.Contains("short answers")&&!cageSnapshot.Contains("abcdef")&&!cageSnapshot.Contains("never export"),
+            "Cage only receives sanitized shared preferences");
+        File.WriteAllText(Path.Combine(cfgDir,"WhidMcpBridge.exe"),"");
+        McpInstaller.InstallToPaths(Path.Combine(cfgDir,"WhatHaveIDone.exe"),claudeJson,null,[agJson]);
+        check(File.ReadAllText(agJson).Contains("--mcp-bridge") && !File.ReadAllText(claudeJson).Contains("--mcp-bridge"),
+            "bridge registration limited to Antigravity");
+        check(McpBridge.CanRetry("get_user_preferences") && !McpBridge.CanRetry("add_todo") &&
+            !McpBridge.CanRetry("upsert_user_preference") && !McpBridge.CanRetry("future_tool"),
+            "bridge never replays writes or unknown tools");
+        using var bridge=new McpBridge(Path.Combine(cfgDir,"missing.exe"),dataDir);
+        check(bridge.Dispatch("""{"id":1,"method":"tools/call","params":{"name":"add_todo"}}""")!.Contains("-32603") &&
+            bridge.Dispatch("""{"id":2,"method":"ping"}""")!.Contains("result") &&
+            bridge.Dispatch("""{"id":3,"method":42}""")!.Contains("-32600"),"bridge survives unavailable worker and malformed method");
+    }
+    private static void TestMemoryHook(string root,MemoryDocument doc,Action<bool,string> check)
+    {
+        var db=new MemoryStore(root);
+        db.Open();
+        var copy=JsonSerializer.Deserialize<MemoryDocument>(JsonSerializer.Serialize(doc))!;
+        var pref=new UserPreference{Title="test",Rule="write short answers"};
+        var routing=PreferenceDistributor.FocusStart+"internal auto focus"+PreferenceDistributor.FocusEnd;
+        check(AutoMemory.SharedRule(new(){Rule="original "+routing})=="original" &&
+              AutoMemory.SharedRule(new(){Rule=routing})=="","filter legacy routing blocks without losing manual text");
+        copy.Work.Preferences.Add(pref);
+        copy.Work.Preferences.Add(new(){Title="secret",Rule="invisible rule",Shared=false});
+        check(db.Save(copy),"hook fixture saved");
+        string Read(string client="codex",string session="a",string cwd="D:/QuantLab")
+        {
+            string result="";
+            var data=client=="antigravity" ?
+                new JsonObject {["conversationId"]=session,["hookEventName"]="PreInvocation"} :
+                new JsonObject {["session_id"]=session,["hook_event_name"]="UserPromptSubmit"};
+            data["cwd"]=cwd;
+            if(client=="gemini")data["hook_event_name"]="BeforeAgent";
+            if(client=="cursor")
+                data=new JsonObject {["conversation_id"]=session,["workspace_roots"]=new JsonArray(cwd),
+                    ["hook_event_name"]="postToolUse"};
+            data["prompt"]="private prompt";
+            MemoryHook.Submit(root,client,data,s=>result=s);
+            if(result=="")return result;
+            var json=JsonNode.Parse(result)!;
+            if(client=="cursor")return json["additional_context"]!.ToString();
+            return client=="antigravity" ? json["injectSteps"]![0]!["systemMessage"]!["systemMessage"]!.ToString()
+                : json["hookSpecificOutput"]!["additionalContext"]!.ToString();
+        }
+        var first=Read();
+        check(Read("gemini")==first && Read("cursor")==first,"all adapters share identical memory payloads");
+        var cursor=MemoryAdapter.Find("cursor")!;
+        var start=new JsonObject {["session_id"]="a",["hook_event_name"]="sessionStart",
+            ["workspace_roots"]=new JsonArray("D:/QuantLab")};
+        check(cursor.Decode(start)?.Session=="a","cursor sessionStart recognizes the workspace");
+        start["workspace_roots"]=new JsonArray("D:/QuantLab","D:/Other");
+        check(cursor.Decode(start)==null && MemoryAdapter.Find("unknown")==null &&
+            MemoryAdapter.Find("gemini")!.Decode(start)==null,"reject multi-root and unsupported client events");
+        check(first.Contains("snapshot") && first.Contains(pref.Rule) && first.Contains("完成 ICIR") &&
+            !first.Contains("invisible rule") && !first.Contains("private prompt"),"hook filters initial memory");
+        check(Read()=="" && Read("claude").Contains("snapshot") && Read("antigravity").Contains("snapshot") &&
+            Read(session:"b").Contains("snapshot"),"hook cursors isolated per client and session");
+        copy.Work.Audit.Add("unrelated save");
+        check(db.Save(copy) && Read()=="","no injection on unrelated changes");
+        pref.Rule="use concise bullets";
+        check(db.Save(copy),"hook preference update");
+        foreach(var client in new[]{"codex","claude","antigravity","gemini","cursor"})
+        {
+            var change=Read(client);
+            check(change.Contains("delta") && change.Contains(pref.Rule) && !change.Contains("完成 ICIR") &&
+                !change.Contains("write short") && Read(client)=="","only changed preference sent to "+client);
+        }
+        pref.Shared=false;
+        check(db.Save(copy) && Read().Contains("\"remove\":[\"p"),"unsharing invalidates previous preference");
+        var switched=Read(cwd:"D:/Unrelated");
+        check(switched.Contains("snapshot") && !switched.Contains("完成 ICIR") && Read().Contains("完成 ICIR"),
+            "switching projects resets scope both ways");
+        check(Read(cwd:"relative")=="" && Read(session:"")=="","hook ignores missing session or invalid directory");
+        var owner=copy.Work.Directions.Single();
+        var sessionKey=SessionReader.MakeStableId("codex","a");
+        owner.Sessions.Add(sessionKey);
+        var other=new Direction{Name="other project",WorkspaceRoots={@"D:\QuantLab"}};
+        copy.Work.Directions.Add(other);
+        check(db.Save(copy) && Read(session:"unknown").Contains("ambiguous") &&
+            Read(session:"a")=="" && Read("antigravity","a").Contains("ambiguous"),
+            "only uniquely linked sessions resolve an ambiguous directory");
+        other.Sessions.Add(sessionKey);
+        check(db.Save(copy) && Read().Contains("ambiguous"),"shared session cannot disambiguate projects");
+        var cache=Path.Combine(root,"MemoryV5","hook-cursors-v1");
+        var expired=Path.Combine(cache,new string('f',64)+".json");
+        var unrelated=Path.Combine(cache,"manual.json");
+        foreach(var path in new[]{expired,unrelated})
+        {
+            File.WriteAllText(path,"{}");
+            File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-31));
+        }
+        MemoryDelivery.Prune(cache,DateTime.UtcNow);
+        check(!File.Exists(expired) && File.Exists(unrelated) && Read()=="","prune only old hook cursors");
+        try
+        {
+            MemoryHook.Submit(root,"gemini",new JsonObject {["session_id"]="lost",["hook_event_name"]="BeforeAgent",
+                ["cwd"]="D:/QuantLab"},_=>throw new IOException());
+        }
+        catch(IOException) { }
+        check(Read("gemini","lost").Contains("snapshot"),"failed delivery does not advance cursor");
+        check(Directory.GetFiles(Path.Combine(root,"MemoryV5","hook-cursors-v1")).All(p=>
+            !File.ReadAllText(p).Contains("private prompt") && !File.ReadAllText(p).Contains("concise bullets")),
+            "no prompt or preference text in cursor");
+
+        // Verify native global-rule dedup (same client skips) and cross-client single-line compaction
+        var longGeminiRule = "- **Account**: `[邮箱]` (5 TB Drive)\n- Store datasets in Google Drive (e.g., `[本地路径]`\n- Use `gdrive` CLI for headless sync without browser popups\n" + new string('a', 180);
+        var geminiPref = new UserPreference
+        {
+            Title = "1. Google Drive Storage",
+            Rule = longGeminiRule,
+            OriginKey = "GEMINI.md:DEADBEF1"
+        };
+        var claudePref = new UserPreference
+        {
+            Title = "Claude Global Style",
+            Rule = "Always run tests before finish",
+            OriginKey = "CLAUDE.md:DEADBEF2"
+        };
+        var codexPref = new UserPreference
+        {
+            Title = "Codex Global Style",
+            Rule = "Prefer small atomic commits",
+            OriginKey = "AGENTS.md:DEADBEF3"
+        };
+        copy.Work.Preferences.AddRange([geminiPref, claudePref, codexPref]);
+        check(db.Save(copy), "save global-rule dedup fixture");
+
+        var agOut = Read("antigravity", "dedup-ag");
+        var codexOut = Read("codex", "dedup-codex");
+        var claudeOut = Read("claude", "dedup-claude");
+        check(!agOut.Contains("Google Drive Storage") && agOut.Contains("Claude Global Style") && agOut.Contains("Codex Global Style"),
+            "antigravity skips GEMINI.md global rule while receiving other agents");
+        check(codexOut.Contains("Google Drive Storage") && !codexOut.Contains("Codex Global Style") &&
+            !codexOut.Contains("\\n") && !codexOut.Contains("[本地路径]"),
+            "codex skips AGENTS.md and receives compacted single-line GEMINI.md rule");
+        check(!claudeOut.Contains("Claude Global Style") && claudeOut.Contains("Google Drive Storage"),
+            "claude skips CLAUDE.md and receives compacted GEMINI.md rule");
     }
 }

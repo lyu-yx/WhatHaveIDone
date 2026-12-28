@@ -133,6 +133,7 @@ public partial class MainWindow : Window
         LoadSettings();
         _mindMaps = MindMapEngine.Load(DataDir);
         InitializeComponent();
+        StartExchange();
         if (_store.ReadOnly)
         {
             ShowStorageNotice(_store.Warning!);
@@ -175,7 +176,7 @@ public partial class MainWindow : Window
 
         _opacityTimer.Tick += (_, _) => { _opacityTimer.Stop(); SaveSettings(); };
         _scanTimer.Tick += (_, _) => BeginScan();
-        _evolveTimer.Tick += async (_, _) => { await TryAutoEvolveAsync(); await TryDreamAsync(); await TrySummariesAsync(); await TryHistoryAsync(); };
+        _evolveTimer.Tick += async (_, _) => { await TryAutoEvolveAsync(); await TryDreamAsync(); await TrySummariesAsync(); await TryHistoryAsync(); await TryPreferenceBootstrapOrDreamAsync(); };
         _themeTimer.Tick += (_, _) => { if (IsVisible && _settings.ThemeMode == "Auto" && !_isDockCollapsed && !_slideAnimTimer.IsEnabled) ApplyAdaptiveTheme(false); };
         _dockHoverTimer.Tick += DockHoverTimer_Tick;
         _slideAnimTimer.Tick += SlideAnimTimer_Tick;

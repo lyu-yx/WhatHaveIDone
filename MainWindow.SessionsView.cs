@@ -247,7 +247,7 @@ public partial class MainWindow
             if (matchedTopic is not null)
             {
                 var idSet = new HashSet<string>(matchedTopic.SessionIds, StringComparer.OrdinalIgnoreCase);
-                query = query.Where(s => idSet.Contains(s.Id));
+                query = query.Where(s => AgentLauncher.MatchesAnyTopicSessionId(s, idSet));
             }
         }
         else if (_sessionFilter != "全部")
@@ -426,26 +426,34 @@ public partial class MainWindow
             leftTags.Children.Add(projPill);
         }
 
-        if (_memory.SyncedSessions.TryGetValue(session.Id, out var cur) && !string.IsNullOrWhiteSpace(cur.AssignedTopicId))
+        var matchedTopics = _memory.Topics
+            .Where(t => t.SessionIds.Contains(session.Id, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        if (_memory.SyncedSessions.TryGetValue(session.Id, out var cur))
         {
-            var matchedTopic = _memory.Topics.FirstOrDefault(t => string.Equals(t.TopicId, cur.AssignedTopicId, StringComparison.OrdinalIgnoreCase));
-            if (matchedTopic is not null)
+            foreach (var tid in MemoryEngine.GetCursorTopicIds(cur))
             {
-                var topicPill = new Border
-                {
-                    Background = (Brush)FindResource("AccentSoftBrush"),
-                    CornerRadius = new CornerRadius(4.5),
-                    Padding = new Thickness(5.5, 1, 5.5, 1),
-                    Margin = new Thickness(0, 0, 5, 2)
-                };
-                topicPill.Child = new TextBlock
-                {
-                    Text = matchedTopic.Title,
-                    FontSize = 10.2,
-                    Foreground = (Brush)FindResource("AccentBrush")
-                };
-                leftTags.Children.Add(topicPill);
+                var t = _memory.Topics.FirstOrDefault(x => string.Equals(x.TopicId, tid, StringComparison.OrdinalIgnoreCase));
+                if (t is not null && !matchedTopics.Contains(t))
+                    matchedTopics.Add(t);
             }
+        }
+        foreach (var matchedTopic in matchedTopics.Take(3))
+        {
+            var topicPill = new Border
+            {
+                Background = (Brush)FindResource("AccentSoftBrush"),
+                CornerRadius = new CornerRadius(4.5),
+                Padding = new Thickness(5.5, 1, 5.5, 1),
+                Margin = new Thickness(0, 0, 5, 2)
+            };
+            topicPill.Child = new TextBlock
+            {
+                Text = matchedTopic.Title,
+                FontSize = 10.2,
+                Foreground = (Brush)FindResource("AccentBrush")
+            };
+            leftTags.Children.Add(topicPill);
         }
         top.Children.Add(leftTags);
         stack.Children.Add(top);

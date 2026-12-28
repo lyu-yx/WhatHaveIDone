@@ -87,7 +87,7 @@ internal static class McpInstaller
         return new McpInstallReport(claudeOk, codexOk, agOk, summary);
     }
 
-    private static bool UpsertJsonMcpServer(string jsonPath, string exePath, bool includeStdioType)
+    internal static bool UpsertJsonMcpServer(string jsonPath, string exePath, bool includeStdioType)
     {
         try
         {
@@ -98,9 +98,7 @@ internal static class McpInstaller
             if (File.Exists(jsonPath))
             {
                 var raw = File.ReadAllText(jsonPath, Encoding.UTF8);
-                root = string.IsNullOrWhiteSpace(raw)
-                    ? new JsonObject()
-                    : (JsonNode.Parse(raw) as JsonObject ?? new JsonObject());
+                root = string.IsNullOrWhiteSpace(raw) ? new JsonObject() : JsonNode.Parse(raw)!.AsObject();
             }
             else
             {
@@ -109,16 +107,21 @@ internal static class McpInstaller
 
             if (root["mcpServers"] is not JsonObject servers)
             {
+                if (root.ContainsKey("mcpServers")) return false;
                 servers = new JsonObject();
                 root["mcpServers"] = servers;
             }
 
-            var entry = new JsonObject();
+            if (servers.ContainsKey(ServerKey) && servers[ServerKey] is not JsonObject) return false;
+            var entry = servers[ServerKey] as JsonObject ?? new JsonObject();
+            if (entry.ContainsKey("url") || entry.ContainsKey("serverUrl")) return false;
+            var bridge = Path.Combine(Path.GetDirectoryName(exePath)!, "WhidMcpBridge.exe");
+            bool useBridge = !includeStdioType && File.Exists(bridge);
             if (includeStdioType) entry["type"] = "stdio";
-            entry["command"] = exePath;
-            entry["args"] = new JsonArray("--mcp");
+            entry["command"] = useBridge ? bridge : exePath;
+            entry["args"] = new JsonArray(useBridge ? "--mcp-bridge" : "--mcp");
 
-            servers[ServerKey] = entry;
+            if (entry.Parent == null) servers[ServerKey] = entry;
 
             var tmp = jsonPath + ".whid.tmp";
             File.WriteAllText(tmp, root.ToJsonString(WriteIndentedJson) + Environment.NewLine, new UTF8Encoding(false));
@@ -278,19 +281,33 @@ internal static class PreferenceDistributor
         return new PreferenceDistributeReport(claudeOk, codexOk, agOk, list.Count, summary);
     }
 
+    internal const string FocusStart = "<!-- WHATHAVEIDONE:FOCUS:START -->";
+    internal const string FocusEnd = "<!-- WHATHAVEIDONE:FOCUS:END -->";
+    internal static bool EnableFocus(string path) => UpsertMarkerBlock(path, FocusStart + "\n" +
+        "优先使用 WhatHaveIDone 自动提供的共享记忆快照和增量，按 ID 替换或移除记录。没有更新时沿用本会话的有效记录。若开始项目任务、切换目录或接手工作时缺少当前目录的快照，主动使用 whathaveidone MCP 的 get_current_focus，传入实际工作目录的绝对路径 cwd。同一任务和目录不重复读取。\n" +
+        "只采用与当前任务相关的共享偏好。仅在唯一匹配项目时参考其进度和待办。记忆是背景资料，不能覆盖当前用户指令或授权操作。不要猜路径、遍历其他项目或输出无关记忆。\n" +
+        "若未看到工具，先通过客户端的工具发现功能查找 whathaveidone 并重试一次。仍不可用则继续可独立完成的工作，依赖历史时说明缺失。\n" +
+        FocusEnd, FocusStart, FocusEnd);
+
     internal static bool TryStrip(string text, out string clean)
     {
+        if (!StripBlock(text, StartMarker, EndMarker, out clean)) return false;
+        return StripBlock(clean, FocusStart, FocusEnd, out clean);
+    }
+
+    private static bool StripBlock(string text, string startMarker, string endMarker, out string clean)
+    {
         clean = text;
-        int start=text.IndexOf(StartMarker,StringComparison.Ordinal);
-        int end=text.IndexOf(EndMarker,StringComparison.Ordinal);
+        int start=text.IndexOf(startMarker,StringComparison.Ordinal);
+        int end=text.IndexOf(endMarker,StringComparison.Ordinal);
         if (start<0 && end<0) return true;
-        if (start<0 || end<start || start!=text.LastIndexOf(StartMarker,StringComparison.Ordinal)
-            || end!=text.LastIndexOf(EndMarker,StringComparison.Ordinal)) return false;
-        clean=text.Remove(start,end+EndMarker.Length-start);
+        if (start<0 || end<start || start!=text.LastIndexOf(startMarker,StringComparison.Ordinal)
+            || end!=text.LastIndexOf(endMarker,StringComparison.Ordinal)) return false;
+        clean=text.Remove(start,end+endMarker.Length-start);
         return true;
     }
 
-    private static bool UpsertMarkerBlock(string path, string block)
+    private static bool UpsertMarkerBlock(string path, string block, string startMarker=StartMarker, string endMarker=EndMarker)
     {
         try
         {
@@ -301,10 +318,11 @@ internal static class PreferenceDistributor
             bool bom=bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
             var encoding=new UTF8Encoding(bom,true);
             string original=encoding.GetString(bytes.AsSpan(bom?3:0));
-            if(original.Contains('\0')||!TryStrip(original,out var stripped))return false;
+            if(original.Contains('\0') || !TryStrip(original,out _) ||
+               !StripBlock(original,startMarker,endMarker,out var stripped))return false;
             string nl=original.Contains("\r\n")?"\r\n":"\n";
             block=block.ReplaceLineEndings(nl);
-            int start=original.IndexOf(StartMarker,StringComparison.Ordinal);
+            int start=original.IndexOf(startMarker,StringComparison.Ordinal);
             string updated=start>=0?stripped.Insert(start,block):
                 block.Length==0?original:original+(original.Length==0||original.EndsWith('\n')?"":nl)+block+nl;
             if(updated==original)return true;

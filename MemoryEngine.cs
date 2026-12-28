@@ -25,6 +25,28 @@ internal static class MemoryEngine
 {
     internal const double SessionLookbackDays = 60.0;
     internal const int MaxActiveTopics = 16;
+    internal const int MaxUnassignedRetries = 3;
+    internal static readonly TimeSpan UnassignedRetryCooldown = TimeSpan.FromHours(6);
+
+    internal static List<string> GetCursorTopicIds(SessionSyncCursor? cursor)
+    {
+        var result = new List<string>();
+        if (cursor is null) return result;
+        if (cursor.AssignedTopicIds is { Count: > 0 })
+        {
+            foreach (var id in cursor.AssignedTopicIds)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && !result.Contains(id.Trim(), StringComparer.OrdinalIgnoreCase))
+                    result.Add(id.Trim());
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(cursor.AssignedTopicId)
+            && !result.Contains(cursor.AssignedTopicId.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            result.Insert(0, cursor.AssignedTopicId.Trim());
+        }
+        return result;
+    }
 
     /// <summary>
     /// Upgrades older memory.json schemas without wiping active topics:
@@ -58,12 +80,33 @@ internal static class MemoryEngine
             .ToLookup(x => x.id, x => x.TopicId, StringComparer.OrdinalIgnoreCase);
         foreach (var (id, cursor) in memory.SyncedSessions)
         {
-            if (memory.Topics.Any(t => string.Equals(t.TopicId, cursor.AssignedTopicId, StringComparison.OrdinalIgnoreCase))
-                || memory.DismissedTopicIds.Contains(cursor.AssignedTopicId, StringComparer.OrdinalIgnoreCase)) continue;
-            var matches = owners[id].Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-            if (matches.Length != 1) continue;
-            cursor.AssignedTopicId = matches[0];
-            dirty = true;
+            cursor.AssignedTopicIds ??= new List<string>();
+            var existingIds = GetCursorTopicIds(cursor);
+            var validExisting = existingIds
+                .Where(tid => memory.Topics.Any(t => string.Equals(t.TopicId, tid, StringComparison.OrdinalIgnoreCase))
+                              || memory.ArchivedTopics.Any(t => string.Equals(t.TopicId, tid, StringComparison.OrdinalIgnoreCase))
+                              || memory.DismissedTopicIds.Contains(tid, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+            var ownerMatches = owners[id].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var m in ownerMatches)
+            {
+                if (!validExisting.Contains(m, StringComparer.OrdinalIgnoreCase))
+                    validExisting.Add(m);
+            }
+
+            if (validExisting.Count > 0)
+            {
+                if (!cursor.AssignedTopicIds.SequenceEqual(validExisting, StringComparer.OrdinalIgnoreCase))
+                {
+                    cursor.AssignedTopicIds = validExisting;
+                    dirty = true;
+                }
+                if (!string.Equals(cursor.AssignedTopicId, validExisting[0], StringComparison.OrdinalIgnoreCase))
+                {
+                    cursor.AssignedTopicId = validExisting[0];
+                    dirty = true;
+                }
+            }
         }
 
         if (memory.SchemaVersion < 4)
@@ -145,6 +188,7 @@ internal static class MemoryEngine
         var isBootstrap = memory.Topics.Count == 0 && memory.EvolutionCount == 0;
         var now = DateTimeOffset.Now;
         var activeTopicIds = new HashSet<string>(memory.Topics.Select(t => t.TopicId), StringComparer.OrdinalIgnoreCase);
+        var archivedTopicIds = new HashSet<string>(memory.ArchivedTopics.Select(t => t.TopicId), StringComparer.OrdinalIgnoreCase);
 
         // Include all sessions within 60 days (live + recent Codex session_index threads with meaningful titles)
         IEnumerable<SessionRecord> pool = sessions
@@ -175,10 +219,12 @@ internal static class MemoryEngine
             memory.SyncedSessions.TryGetValue(session.Id, out var cursor);
             var inferredCat = SessionReader.InferCategory(session.Title, session.ProjectName, session.RecentSnippet);
 
-            bool topicStillAlive = cursor is not null
-                                   && !string.IsNullOrWhiteSpace(cursor.AssignedTopicId)
-                                   && (activeTopicIds.Contains(cursor.AssignedTopicId)
-                                       || memory.DismissedTopicIds.Contains(cursor.AssignedTopicId, StringComparer.OrdinalIgnoreCase));
+            var assignedIds = GetCursorTopicIds(cursor);
+            bool topicStillAlive = assignedIds.Any(id =>
+                activeTopicIds.Contains(id)
+                || archivedTopicIds.Contains(id)
+                || memory.DismissedTopicIds.Contains(id, StringComparer.OrdinalIgnoreCase));
+            var existingTopicTag = string.Join(",", assignedIds.Where(id => activeTopicIds.Contains(id)));
 
             if (!forceReanalyze && cursor is not null)
             {
@@ -186,14 +232,32 @@ internal static class MemoryEngine
                 var unchangedTime = (session.LastActivity - cursor.LastSyncedActivity).TotalSeconds < 5;
                 var unchangedFp = string.Equals(cursor.ContentFingerprint, fp, StringComparison.Ordinal);
                 if (unchangedCount && unchangedTime && unchangedFp)
+                {
+                    if (topicStillAlive) continue;
+
+                    // Do not permanently skip substantive unassigned sessions; retry with bounded backoff.
+                    bool eligibleRetry = !session.IsIndexOnly
+                        && session.MessageCount >= 2
+                        && session.UserMessageCount >= 1
+                        && cursor.UnassignedRetryCount < MaxUnassignedRetries
+                        && (cursor.LastAttemptedAt is null || (now - cursor.LastAttemptedAt.Value) >= UnassignedRetryCooldown);
+                    if (!eligibleRetry) continue;
+
+                    var retryTurns = PickRepresentativeTurns(session.Messages);
+                    if (retryTurns.Count == 0) continue;
+
+                    allPending.Add(new PendingSessionWork(session, true, "", inferredCat, retryTurns));
+                    score += 1.6 + Math.Min(2, session.UserMessageCount) * 0.4;
+                    if (!string.IsNullOrWhiteSpace(session.ProjectName)) activeProjects.Add(session.ProjectName);
                     continue;
+                }
 
                 var rawDeltaCount = Math.Max(1, session.MessageCount - cursor.SyncedMessageCount);
                 var takeCount = Math.Min(6, Math.Max(2, Math.Min(rawDeltaCount, 5)));
                 var deltaMsgs = PickIncrementalTurns(session.Messages, takeCount);
                 if (deltaMsgs.Count == 0) continue;
 
-                allPending.Add(new PendingSessionWork(session, false, cursor.AssignedTopicId, inferredCat, deltaMsgs));
+                allPending.Add(new PendingSessionWork(session, false, existingTopicTag, inferredCat, deltaMsgs));
                 score += deltaMsgs.Count(m => m.Role == "user") * 1.4 + deltaMsgs.Count(m => m.Role == "assistant") * 0.6;
                 if (!string.IsNullOrWhiteSpace(session.ProjectName)) activeProjects.Add(session.ProjectName);
             }
@@ -202,7 +266,7 @@ internal static class MemoryEngine
                 var picked = PickRepresentativeTurns(session.Messages);
                 if (picked.Count == 0) continue;
 
-                allPending.Add(new PendingSessionWork(session, cursor is null, cursor?.AssignedTopicId ?? "", inferredCat, picked));
+                allPending.Add(new PendingSessionWork(session, cursor is null, existingTopicTag, inferredCat, picked));
                 score += session.IsIndexOnly ? 0.8 : 2.2 + Math.Min(3, session.UserMessageCount) * 0.6;
                 if (!string.IsNullOrWhiteSpace(session.ProjectName)) activeProjects.Add(session.ProjectName);
             }
@@ -412,7 +476,7 @@ internal static class MemoryEngine
 
         var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string Resolve(string id) => aliases.GetValueOrDefault(id.Trim(), id.Trim());
-        if (memory.SchemaVersion < 5 && patch.MergeTopics is { Count: > 0 })
+        if (patch.MergeTopics is { Count: > 0 })
         {
             foreach (var merge in patch.MergeTopics)
             {
@@ -428,7 +492,7 @@ internal static class MemoryEngine
         }
 
         // 2. Apply topic upserts (create new or evolve existing)
-        var sessionToTopic = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var sessionToTopics = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         if (patch.UpsertTopics is { Count: > 0 })
         {
             foreach (var up in patch.UpsertTopics)
@@ -513,7 +577,13 @@ internal static class MemoryEngine
                 {
                     if (!existing.SessionIds.Contains(sid, StringComparer.OrdinalIgnoreCase))
                         existing.SessionIds.Add(sid);
-                    sessionToTopic[sid] = existing.TopicId;
+                    if (!sessionToTopics.TryGetValue(sid, out var list))
+                    {
+                        list = new List<string>();
+                        sessionToTopics[sid] = list;
+                    }
+                    if (!list.Contains(existing.TopicId, StringComparer.OrdinalIgnoreCase))
+                        list.Add(existing.TopicId);
                 }
 
                 var realSessions = existing.SessionIds
@@ -557,7 +627,7 @@ internal static class MemoryEngine
 
         // 3. Consolidate overlapping topics while protecting all distinct unfinished topics (up to MaxActiveTopics = 16)
         memory.Topics.RemoveAll(t => string.IsNullOrWhiteSpace(t.Title) || dismissedSet.Contains(t.TopicId));
-        if (memory.SchemaVersion < 5) AutoConsolidateOverlappingTopics(memory, aliases);
+        AutoConsolidateOverlappingTopics(memory, aliases);
         foreach (var item in patch.PriorityItems ?? [])
             item.TopicId = Resolve(item.TopicId ?? "");
 
@@ -573,27 +643,43 @@ internal static class MemoryEngine
 
         SyncPriorityLinksFromPatch(memory, patch);
 
-        // 5. Advance per-session sync cursors (ensure fallback assignment if Gemini didn't echo linkedSessionIds)
+        // 5. Advance per-session sync cursors (preserve multi-topic splits and track retries for unassigned sessions)
+        var attemptTime = DateTimeOffset.Now;
         foreach (var work in processedItems)
         {
             var s = work.Session;
-            string assigned = "";
-            if (sessionToTopic.TryGetValue(s.Id, out var tid) && memory.Topics.Any(t => t.TopicId == Resolve(tid)))
+            memory.SyncedSessions.TryGetValue(s.Id, out var prevCursor);
+            var assignedList = new List<string>();
+
+            void AddIfLive(string rawId)
             {
-                assigned = Resolve(tid);
+                if (string.IsNullOrWhiteSpace(rawId)) return;
+                var resolved = Resolve(rawId);
+                if (memory.Topics.Any(t => string.Equals(t.TopicId, resolved, StringComparison.OrdinalIgnoreCase))
+                    && !assignedList.Contains(resolved, StringComparer.OrdinalIgnoreCase))
+                {
+                    assignedList.Add(resolved);
+                }
             }
-            else if (!string.IsNullOrWhiteSpace(work.ExistingTopicId)
-                     && memory.Topics.Any(t => string.Equals(t.TopicId, Resolve(work.ExistingTopicId), StringComparison.OrdinalIgnoreCase)))
+
+            if (sessionToTopics.TryGetValue(s.Id, out var patchTids))
             {
-                assigned = Resolve(work.ExistingTopicId);
+                foreach (var tid in patchTids) AddIfLive(tid);
             }
-            else
+
+            if (!string.IsNullOrWhiteSpace(work.ExistingTopicId))
             {
-                // Match to closest active topic by title/category so cursor stays bound
+                foreach (var tid in work.ExistingTopicId.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    AddIfLive(tid);
+            }
+
+            if (assignedList.Count == 0)
+            {
+                // Match to closest active topic only when title/content similarity is high enough to avoid misassignment
                 var matched = FindBestTopicForSession(memory.Topics, s);
                 if (matched is not null)
                 {
-                    assigned = matched.TopicId;
+                    AddIfLive(matched.TopicId);
                     if (!matched.SessionIds.Contains(s.Id, StringComparer.OrdinalIgnoreCase))
                         matched.SessionIds.Add(s.Id);
                     if (!matched.Sources.Contains(s.Source, StringComparer.OrdinalIgnoreCase))
@@ -608,7 +694,10 @@ internal static class MemoryEngine
                 SyncedMessageCount = s.MessageCount,
                 LastSyncedActivity = s.LastActivity,
                 ContentFingerprint = ComputeSessionFingerprint(s),
-                AssignedTopicId = assigned
+                AssignedTopicId = assignedList.FirstOrDefault() ?? "",
+                AssignedTopicIds = assignedList,
+                UnassignedRetryCount = assignedList.Count > 0 ? 0 : (prevCursor?.UnassignedRetryCount ?? 0) + 1,
+                LastAttemptedAt = attemptTime
             };
         }
 
@@ -1005,7 +1094,7 @@ internal static class MemoryEngine
             if (t.Category == sessionCat) score += 0.08;
             if (score > bestScore) { bestScore = score; best = t; }
         }
-        return bestScore >= 0.22 ? best : null;
+        return bestScore >= 0.38 ? best : null;
     }
 
     private static string? FindBestMatchingBullet(string target, IReadOnlyList<string> candidates, double minThreshold)
@@ -1073,7 +1162,20 @@ internal static class MemoryEngine
                 aliases[id] = into.TopicId;
             aliases[from.TopicId] = into.TopicId;
             foreach (var cursor in memory.SyncedSessions.Values)
+            {
                 if (WasSource(cursor.AssignedTopicId)) cursor.AssignedTopicId = into.TopicId;
+                if (cursor.AssignedTopicIds is { Count: > 0 })
+                {
+                    var updated = new List<string>();
+                    foreach (var tid in cursor.AssignedTopicIds)
+                    {
+                        var mapped = WasSource(tid) ? into.TopicId : tid;
+                        if (!string.IsNullOrWhiteSpace(mapped) && !updated.Contains(mapped, StringComparer.OrdinalIgnoreCase))
+                            updated.Add(mapped);
+                    }
+                    cursor.AssignedTopicIds = updated;
+                }
+            }
             foreach (var link in memory.PriorityLinks)
                 if (WasSource(link.TopicId)) link.TopicId = into.TopicId;
             if (memory.ManualCategoryOverrides.Remove(from.TopicId, out var category))
@@ -1115,7 +1217,10 @@ internal static class MemoryEngine
                                        || normB.Contains(normA[..Math.Min(6, normA.Length)], StringComparison.Ordinal))
                                    && titleSim >= 0.38;
 
-                if (memory.SchemaVersion < 5 && (sharedSession || titleSim >= 0.52 || prefixMatch))
+                bool shouldMerge = (memory.SchemaVersion < 5 && sharedSession)
+                    || titleSim >= 0.52
+                    || prefixMatch;
+                if (shouldMerge)
                 {
                     MergeTopicInto(memory, primary, candidate, aliases);
                     topics.Remove(candidate);
@@ -1258,7 +1363,7 @@ internal static class MemoryEngine
         return "topic-" + Convert.ToHexString(hash)[..8].ToLowerInvariant();
     }
 
-    private static string ComputeSessionFingerprint(SessionRecord s)
+    internal static string ComputeSessionFingerprint(SessionRecord s)
     {
         var raw = $"{s.Id}|{s.MessageCount}|{s.LastActivity.ToUnixTimeSeconds()}|{s.Title}|{s.RecentSnippet}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));

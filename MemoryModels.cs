@@ -58,6 +58,9 @@ internal sealed class SessionSyncCursor
     public DateTimeOffset LastSyncedActivity { get; set; } = DateTimeOffset.MinValue;
     public string ContentFingerprint { get; set; } = "";
     public string AssignedTopicId { get; set; } = "";
+    public List<string> AssignedTopicIds { get; set; } = new();
+    public int UnassignedRetryCount { get; set; }
+    public DateTimeOffset? LastAttemptedAt { get; set; }
 }
 
 /// <summary>

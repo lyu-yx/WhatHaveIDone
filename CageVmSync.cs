@@ -329,12 +329,40 @@ internal static class CageVmSync
         }
     }
 
-    private static async Task<bool> CopySshAsync(string exe, CageVmEndpoint vm, string command, Stream output, int timeoutMs)
+    internal static void PushSharedMemory(string target)
+    {
+        var vm = DiscoverCageVms().SingleOrDefault(v => v.VmName == target);
+        if (vm == null || vm.HostName != "127.0.0.1" || vm.Port <= 0 || string.IsNullOrEmpty(vm.HostAlias)
+            || !IsLocalPortListening(vm.HostName, vm.Port, 200)) return;
+        var ssh = FindSshExecutable();
+        if (ssh == null) return;
+        var doc = new MemoryStore(AutoMemory.Root).ReloadLatest();
+        if (doc == null) return;
+        string script = Convert.ToBase64String(Encoding.UTF8.GetBytes(AutoMemory.GuestScript));
+        string command = $"python3 -c \"import base64;exec(base64.b64decode('{script}'))\"";
+        using var result=new MemoryStream();
+        var block=AutoMemory.CageSnapshot(doc.Work);
+        if (!CopySshAsync(ssh,vm,command,result,8000,block).GetAwaiter().GetResult() || result.Length>2000000)
+        {
+            ClientReceipt.Log(AutoMemory.Root,"cage","传输失败");
+            return;
+        }
+        var packet=JsonSerializer.Deserialize<PeerSnapshot>(result.ToArray());
+        if(packet is not {Schema:1,Device:"Cage",Items.Length:<=200})return;
+        var clean=packet with {Items=packet.Items.Where(MemoryExchange.Valid).Distinct().ToArray()};
+        var path=Path.Combine(AutoMemory.Root,"MemoryV5","cage-inbox.json");
+        var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        File.WriteAllBytes(tmp,JsonSerializer.SerializeToUtf8Bytes(clean));
+        File.Move(tmp,path,true);
+        ClientReceipt.Log(AutoMemory.Root,"cage","回传 "+clean.Items.Length+" 条",EvidenceIndex.Hash(block)[..20],true);
+    }
+
+    private static async Task<bool> CopySshAsync(string exe, CageVmEndpoint vm, string command, Stream output, int timeoutMs, string? input=null)
     {
         var start = new ProcessStartInfo(exe)
         {
             CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardOutput = true, RedirectStandardError = true
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = input!=null
         };
         foreach (string arg in new[] { "-F", vm.SshConfigPath, "-o", "UserKnownHostsFile=NUL",
             "-o", "ConnectTimeout=2", "-o", "BatchMode=yes", "--", vm.HostAlias, command })
@@ -349,7 +377,13 @@ internal static class CageVmSync
         });
         try
         {
-            await Task.WhenAll(
+            async Task SendInput()
+            {
+                if (input == null) return;
+                await process.StandardInput.BaseStream.WriteAsync(Encoding.UTF8.GetBytes(input),timeout.Token);
+                process.StandardInput.Close();
+            }
+            await Task.WhenAll(SendInput(),
                 process.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token),
                 process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token),
                 process.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);

@@ -47,6 +47,8 @@ public partial class MainWindow
     {
         if (_isExiting || _scan is { IsCompleted: false }) return;
         if (await ScanAsync()) await TryAutoEvolveAsync();
+        if (_memory.Work.LastPreferenceDream == default)
+            await TryPreferenceBootstrapOrDreamAsync();
     }
 
     private async Task<bool> RefreshSessionsAsync()

@@ -61,5 +61,23 @@ internal static class DigestTests
         var reload=MemoryStore.Clone(new(){Work=w}).Work;
         check(CoreDigest.Build(reload,reload.Core)[1].Content.Title=="手工标题","saved override");
         check(CoreDigest.Local(Row("bad","保存交付","保存资料","暂时无法保存，因为权限不足。","待核实保存"),null)?.Conclusion.Contains("无法保存")==true,"failure intact");
+
+        // Hollow preamble/meta statements should be skipped in favor of substantive conclusions
+        check(CoreDigest.Local(Row("h1","问答研究","项目与偏好的整体记忆也是实时读取热更新的吗？","分两层看，原因很明确。"),null)==null,
+            "skip hollow transitional sentence");
+        check(CoreDigest.Local(Row("h2","问答研究","Codex 我检查了本机的几个来源： - AGENTS.md","之前我只检查了 Codex 的原生记忆文件，没有覆盖它的完整本地历史数据库。"),null)==null,
+            "skip intermediate self-narrative");
+        check(CoreDigest.Local(Row("h3","问答研究","目前所有的项目偏好都是claude拿过来的","确实存在采集不完整的问题，目前的联邦记忆还没有真正做到多 Agent 自动汇总。"),null)==null,
+            "skip stale problem echo");
+        var noisyCard = new MemoryCard(
+            Row("h4","执行请求","它既不在活跃也不在归档的原因是空绑定与永久跳过","已完成全部机制改造并通过全量回归测试（376 / 376 项全部通过）。"),
+            null,
+            new("它既不在活跃也不在归档的原因是空绑定…","已完成全部机制改造并通过全量回归测试（376 / 376 项全部通过）","","执行结果"));
+        var formatted = CoreDigest.FormatBriefLine(noisyCard);
+        check(formatted.StartsWith("结论 · 已完成全部机制改造") && !formatted.Contains("它既不在活跃"),
+            "strip noisy truncated dangling title in brief");
+        var pendingCard = noisyCard with { Content = new("同步异常","未能保存本地快照","","待核实") };
+        check(CoreDigest.FormatBriefLine(pendingCard).StartsWith("未决 · 同步异常 · 未能保存本地快照"),
+            "tag unresolved card as pending");
     }
 }

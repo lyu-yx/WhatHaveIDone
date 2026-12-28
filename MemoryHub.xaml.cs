@@ -1,0 +1,248 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Threading.Tasks;
+
+namespace WhatHaveIDone;
+
+public partial class MainWindow
+{
+    private bool _exchangeBusy;
+    private PeerSnapshot[] _peers=[];
+    private string _exchangeStatus="未同步";
+    private readonly DispatcherTimer _exchangeTimer=new(){Interval=TimeSpan.FromMinutes(1)};
+    private void StartExchange()
+    {
+        if(!_liveSources || _store.ReadOnly)return;
+        _exchangeTimer.Tick+=async (_,_)=>await ExchangeNow();
+        _exchangeTimer.Start();
+        Closed+=(_,_)=>_exchangeTimer.Stop();
+    }
+    private async Task ExchangeNow()
+    {
+        if(_exchangeBusy)return;
+        _exchangeBusy=true;
+        try
+        {
+            var w=new Workspace{Preferences=_memory.Work.Preferences.Select(p=>new UserPreference
+                {Title=p.Title,Rule=p.Rule,Enabled=p.Enabled,Shared=p.Shared,State=p.State,Source=p.Source,OriginKey=p.OriginKey}).ToList()};
+            _peers=await Task.Run(()=>MemoryExchange.Sync(DataDir,w));
+            _exchangeStatus=$"最近检查 {DateTime.Now:HH:mm:ss}    收到 {_peers.Length} 份外部快照";
+        }
+        catch(Exception e){_peers=[];_exchangeStatus="同步未完成 · "+e.Message;}
+        finally{_exchangeBusy=false;}
+    }
+    private void OpenMemoryHub(object sender,RoutedEventArgs e)
+    {
+        var hub=new MemoryHub(DataDir,()=>_memory,()=>_peers,()=>_exchangeStatus,ExchangeNow,commit=>{
+            var next=MemoryStore.Clone(_memory);
+            if(!commit(next)||!_store.Save(next))return false;
+            _memory=next;
+            RenderCurrentTab(animateFade:false);
+            return true;
+        }){Owner=this};
+        hub.ShowDialog();
+    }
+}
+
+public partial class MemoryHub : Window
+{
+    internal static void ShowStandalone()
+    {
+        var store=new MemoryStore(AutoMemory.Root);
+        var doc=store.ReloadLatest();
+        if(doc==null){MessageBox.Show("没有可读取的记忆快照。请先运行主程序。");return;}
+        PeerSnapshot[] incoming=[];
+        string message="";
+        async Task Refresh()
+        {
+            try
+            {
+                var latest=store.ReloadLatest()??throw new IOException("记忆库正忙");
+                doc=latest;
+                incoming=await Task.Run(()=>MemoryExchange.Sync(store.Folder,latest.Work));
+                message=$"最近检查 {DateTime.Now:HH:mm:ss}    收到 {incoming.Length} 份外部快照";
+            }
+            catch(Exception ex){incoming=[];message=ex.Message;}
+        }
+        var panel=new MemoryHub(store.Folder,()=>doc,()=>incoming,()=>message,Refresh,apply=>{
+            var next=MemoryStore.Clone(doc);
+            if(!apply(next)||!store.Save(next))return false;
+            doc=next;
+            MemoryStore.NotifyExternalChange();
+            return true;
+        });
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMinutes(1)};
+        timer.Tick+=async (_,_)=>await panel.RefreshHub();
+        timer.Start();
+        try{panel.ShowDialog();}finally{timer.Stop();}
+    }
+    private readonly string folder;
+    private readonly Func<MemoryDocument> current;
+    private readonly Func<PeerSnapshot[]> peers;
+    private readonly Func<string> status;
+    private readonly Func<Task> sync;
+    private readonly Func<Func<MemoryDocument,bool>,bool> commit;
+    internal MemoryHub(string folder,Func<MemoryDocument> current,Func<PeerSnapshot[]> peers,Func<string> status,
+        Func<Task> sync,Func<Func<MemoryDocument,bool>,bool> commit)
+    {
+        this.folder=folder;this.current=current;this.peers=peers;this.status=status;this.sync=sync;this.commit=commit;
+        InitializeComponent();
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(4)};
+        timer.Tick+=(_,_)=>Log();
+        Loaded+=async (_,_)=>{timer.Start();await RefreshHub();};
+        Closed+=(_,_)=>timer.Stop();
+    }
+    private void Log()
+    {
+        string At(DateTimeOffset? value)=>value?.LocalDateTime.ToString("MM-dd HH:mm:ss")??"—";
+        GridLog.ItemsSource=ClientReceipt.Clients.Select(id=>{
+            var r=ClientReceipt.Read(folder,id);
+            return new{Name=id,Event=r?.Status??ClientReceipt.Configuration(id),Checked=At(r?.Checked),Delivered=At(r?.Delivered),Version=r?.Version??"—"};
+        }).ToArray();
+    }
+    private async void RefreshClick(object sender,RoutedEventArgs e)=>await RefreshHub();
+    private async void CageClick(object sender,RoutedEventArgs e)
+    {
+        if(!File.Exists(AutoMemory.CageTarget)){Status.Text="未指定本机 Cage 虚拟机。";return;}
+        var start=DateTimeOffset.Now;
+        Status.Text="正在连接 Cage…";
+        await Task.Run(()=>AutoMemory.RefreshCage(null));
+        await RefreshHub();
+        var receipt=ClientReceipt.Read(folder,"cage");
+        Status.Text=receipt!=null && receipt.Checked>=start ? receipt.Status : "尚未收到 Cage 回执，请确认虚拟机已启动。";
+    }
+    private bool refreshing;
+    private async Task RefreshHub()
+    {
+        if(refreshing)return;
+        refreshing=true;
+        try{await RefreshCore();}
+        catch(Exception ex){Status.Text="刷新失败 · "+ex.Message;}
+        finally{refreshing=false;}
+    }
+    private async Task RefreshCore()
+    {
+        Log();
+        await sync();
+        Status.Text=status();
+        try{Location.Text=File.Exists(MemoryExchange.Config(folder))?File.ReadAllText(MemoryExchange.Config(folder)):"尚未启用";}
+        catch(IOException){Location.Text="配置不可读";}
+        Reviews.Children.Clear();
+        int count=0;
+        static Brush Hex(string code)=>(SolidColorBrush)new BrushConverter().ConvertFromString(code)!;
+        Border CreateCard(string badgeText,string badgeBg,string badgeFg,string title,out StackPanel body)
+        {
+            body=new StackPanel();
+            var header=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,8)};
+            header.Children.Add(new Border{
+                Background=Hex(badgeBg),CornerRadius=new CornerRadius(6),Padding=new Thickness(7,2,7,2),Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center,
+                Child=new TextBlock{Text=badgeText,FontSize=11,FontWeight=FontWeights.SemiBold,Foreground=Hex(badgeFg)}
+            });
+            header.Children.Add(new TextBlock{Text=title,FontSize=14,FontWeight=FontWeights.SemiBold,Foreground=Hex("#142433"),TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});
+            body.Children.Add(header);
+            var card=new Border{
+                Background=Hex("#F8FAFC"),BorderBrush=Hex("#DCE6EE"),BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(12),Padding=new Thickness(16,14,16,12),Margin=new Thickness(0,0,0,12),
+                Child=body
+            };
+            Reviews.Children.Add(card);
+            return card;
+        }
+        void ActionButton(WrapPanel panel,string text,Func<MemoryDocument,bool> decide,bool primary=false)
+        {
+            var button=new Button{Content=text};
+            if(primary && TryFindResource("HubPrimaryButton") is Style style)button.Style=style;
+            button.Click+=async (_,_)=>{
+                if(!commit(decide)){Status.Text="条目受保护或版本已变化，请刷新后核对。";return;}
+                await RefreshHub();
+            };
+            panel.Children.Add(button);
+        }
+        var work=current().Work;
+        foreach(var group in work.Preferences.Where(p=>p.Visible).GroupBy(p=>p.Title.Trim(),StringComparer.OrdinalIgnoreCase)
+            .Where(g=>g.Select(p=>p.Rule.Trim()).Distinct().Count()>1))
+        {
+            count++;
+            var ids=group.Select(p=>p.Id).ToArray();
+            var versions=group.Select(MemoryFocus.Revision).ToArray();
+            CreateCard("同名冲突","#FEF3C7","#92400E",group.Key,out var cardBody);
+            foreach(var pref in group)
+            {
+                var option=new Border{
+                    Background=Brushes.White,BorderBrush=Hex("#E2E8F0"),BorderThickness=new Thickness(1),
+                    CornerRadius=new CornerRadius(8),Padding=new Thickness(12,9,12,8),Margin=new Thickness(0,4,0,6)
+                };
+                var optStack=new StackPanel();
+                optStack.Children.Add(new TextBlock{Text=pref.Source,FontSize=11.5,FontWeight=FontWeights.SemiBold,Foreground=Hex("#526675"),Margin=new Thickness(0,0,0,3)});
+                optStack.Children.Add(new TextBlock{Text=pref.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#1E2D3B"),Margin=new Thickness(0,0,0,8)});
+                var panel=new WrapPanel();
+                ActionButton(panel,"采用这条，停用其他同名项",doc=>{
+                    var rows=doc.Work.Preferences.Where(p=>p.Visible&&p.Title.Trim().Equals(group.Key,StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if(!rows.Select(p=>p.Id).SequenceEqual(ids)||!rows.Select(MemoryFocus.Revision).SequenceEqual(versions)||
+                       rows.Any(p=>p.Id!=pref.Id&&p.Locked))return false;
+                    foreach(var p in rows.Where(p=>p.Id!=pref.Id))p.Enabled=false;
+                    return true;
+                },primary:true);
+                optStack.Children.Add(panel);
+                option.Child=optStack;
+                cardBody.Children.Add(option);
+            }
+        }
+        foreach(var item in MemoryExchange.Review(work,peers()).DistinctBy(x=>x.Key).Take(100))
+        {
+            count++;
+            var badge=item.Direction==null?"共享建议":"项目笔记";
+            CreateCard(badge,"#E2F3F1","#0D7A71",item.Incoming.Title+" · "+item.Source,out var cardBody);
+            if(item.Local!=null)
+            {
+                cardBody.Children.Add(new Border{
+                    Background=Hex("#F1F5F9"),CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,6),
+                    Child=new TextBlock{Text="当前："+item.Local,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#526675"),FontSize=12.5}
+                });
+            }
+            cardBody.Children.Add(new Border{
+                Background=Brushes.White,BorderBrush=Hex("#CCE2E2"),BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(7),Padding=new Thickness(10,8,10,8),Margin=new Thickness(0,0,0,10),
+                Child=new TextBlock{Text="建议："+item.Incoming.Rule,TextWrapping=TextWrapping.Wrap,Foreground=Hex("#162A36"),FontSize=13}
+            });
+            var panel=new WrapPanel();
+            ActionButton(panel,item.Direction==null?"采纳为共享偏好":"加入项目记忆",doc=>MemoryExchange.Decide(doc,item,true),primary:true);
+            ActionButton(panel,"忽略本次建议",doc=>MemoryExchange.Decide(doc,item,false));
+            cardBody.Children.Add(panel);
+        }
+        ReviewTab.Header=count>0?$"待核对 ({count})":"待核对";
+        if(count==0)
+        {
+            Reviews.Children.Add(new Border{
+                Background=Hex("#F8FAFC"),BorderBrush=Hex("#E2E8F0"),BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(12),Padding=new Thickness(24,28,24,28),
+                Child=new StackPanel{
+                    HorizontalAlignment=HorizontalAlignment.Center,
+                    Children={
+                        new TextBlock{Text="✓ 暂无待处理的冲突或建议",FontSize=14.5,FontWeight=FontWeights.SemiBold,Foreground=Hex("#0D7A71"),HorizontalAlignment=HorizontalAlignment.Center},
+                        new TextBlock{Text="跨设备偏好更新、Cage 主动回传与历史提炼建议会在此汇总等待确认。",FontSize=12,Foreground=Hex("#647888"),Margin=new Thickness(0,6,0,0),TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center}
+                    }
+                }
+            });
+        }
+    }
+    private async void Choose(object sender,RoutedEventArgs e)
+    {
+        var dialog=new Microsoft.Win32.OpenFolderDialog{Title="选择私人同步目录"};
+        if(dialog.ShowDialog(this)!=true)return;
+        var preview=MemoryExchange.Export(current().Work,"preview");
+        if(MessageBox.Show(this,$"将 {preview.Items.Length} 条偏好以明文写入 {dialog.FolderName}。仅选择你信任的目录。继续吗？","开启同步",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        try{File.WriteAllText(MemoryExchange.Config(folder),dialog.FolderName);await RefreshHub();}
+        catch(Exception ex){Status.Text=ex.Message;}
+    }
+    private async void Disable(object sender,RoutedEventArgs e)
+    {
+        try{File.Delete(MemoryExchange.Config(folder));await RefreshHub();}
+        catch(Exception ex){Status.Text=ex.Message;}
+    }
+}

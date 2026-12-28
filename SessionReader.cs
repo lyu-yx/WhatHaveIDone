@@ -674,6 +674,12 @@ internal static class SessionReader
             ? TruncateTitle(indexTitle)
             : BuildTitleFromMessages(state.AllRecentMessages, projectName);
 
+        if (IsCodexInternalReviewSession(title, state.AllRecentMessages))
+        {
+            state.Session = null;
+            return new List<SessionMessage>();
+        }
+
         var lastActivity = state.AllRecentMessages[^1].When;
         var snippet = BuildRecentSnippet(state.AllRecentMessages);
 
@@ -694,6 +700,15 @@ internal static class SessionReader
             Messages: state.AllRecentMessages.ToArray());
 
         return incremental ? added.TakeLast(12).ToList() : state.AllRecentMessages.TakeLast(8).ToList();
+    }
+
+    internal static bool IsCodexInternalReviewSession(string title, IReadOnlyList<SessionMessage> messages)
+    {
+        if (string.Equals(title.Trim(), "Guardian review", StringComparison.OrdinalIgnoreCase))
+            return true;
+        var firstUser = messages.FirstOrDefault(m => m.Role == "user")?.Text;
+        if (string.IsNullOrWhiteSpace(firstUser)) return false;
+        return firstUser.StartsWith("The following is the Codex agent history", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string ExtractCodexMessageText(JsonElement payload)
@@ -1136,7 +1151,7 @@ internal static class SessionReader
         return false;
     }
 
-    private static string MakeStableId(string prefix, string key)
+    internal static string MakeStableId(string prefix, string key)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(prefix + ":" + key.ToLowerInvariant()));
         return prefix + "-" + Convert.ToHexString(bytes)[..12].ToLowerInvariant();

@@ -16,6 +16,9 @@ internal static class HistoryPreferences
         ["usability"]=("界面设计","以界面美观和易用性为首要标准。"),
         ["sidepanel"]=("窗口交互","将常用操作放在侧边栏内，避免另外打开窗口。"),
         ["wording"]=("文字润色","保留原意和句式，仅修改需要调整的部分。"),
+        ["dependency"]=("依赖管理","增加新依赖前先征得用户同意。"),
+        ["compatibility"]=("接口兼容","修改接口时保持向后兼容。"),
+        ["tests-first"]=("开发流程","先写测试，再实现功能。"),
         ["verify"]=("修改后验证","修改完成后运行相关测试并核对结果。"),
         ["language"]=("回复语言","默认用中文回复。"),
         ["concise"]=("回复风格","回答尽量简洁，先说结论。")
@@ -38,6 +41,13 @@ internal static class HistoryPreferences
         if(Regex.IsMatch(msg,"(?:每次|务必|必须|以后).{0,18}(?:修改|改完).{0,20}(?:跑|运行|执行).{0,10}测试")&&!msg.Contains("不用"))tags.Add("verify");
         if(Regex.IsMatch(msg,"(?:默认|始终|以后都|一律)(?:使用|用)?中文(?:回答|回复|交流)"))tags.Add("language");
         if(Regex.IsMatch(msg,"简洁.{0,10}先(?:说|给)结论|先(?:说|给)结论.{0,10}简洁"))tags.Add("concise");
+        if(!Regex.IsMatch(msg,"这次|本次|仅限|不用|不必|不需要|取消|不要再|[？?]") &&
+            Regex.IsMatch(msg,"以后|每次|必须|始终|一律|默认"))
+        {
+            if(Regex.IsMatch(msg,"(?:添加|引入|增加)新?依赖.{0,10}先(?:问我|征得.*同意|确认)"))tags.Add("dependency");
+            if(Regex.IsMatch(msg,"接口.{0,10}(?:保持|保证|确保)向后兼容"))tags.Add("compatibility");
+            if(Regex.IsMatch(msg,"先写测试.{0,6}再(?:写代码|实现)"))tags.Add("tests-first");
+        }
         return tags;
     }
 

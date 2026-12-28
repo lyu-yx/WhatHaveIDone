@@ -111,6 +111,7 @@ internal static class Program
             FederationTests.Run(dir.FullName,Check);
             GroupTests.Run(Check);
             HistoryTests.Run(Check);
+            HubTests.Run(dir.FullName,Check);
             Layout(dir.FullName);
             Storage(dir.FullName);
             Console.WriteLine($"All {count} checks passed.");
@@ -185,6 +186,119 @@ internal static class Program
             new("assistant","第二轮已完成测试", DateTimeOffset.Now)]).Count == 2, "assistant sampling");
         Check(AgentLauncher.ValidSessionId("test_F-123") && !AgentLauncher.ValidSessionId("invalid id"), "session ID");
         Check(AgentLauncher.JumpToTopic(topic, [], "Codex").Contains("暂无"), "missing linked session");
+        Check(AgentLauncher.MatchCodexWindow([
+            new(new IntPtr(1), "排查 Codex 历史 - Google Chrome", "chrome", false, 1000000),
+            new(new IntPtr(2), "Codex", "Codex", false, 800000)
+        ], "WhatIHaveDone")?.Hwnd == new IntPtr(2), "codex skips browser tab");
+        Check(AgentLauncher.MatchCodexWindow([
+            new(new IntPtr(1), "排查 Codex 历史 - Antigravity", "Antigravity", false, 1000000)
+        ], "WhatIHaveDone") is null, "codex skips unrelated ide window");
+        Check(AgentLauncher.MatchAntigravityWindow([
+            new(new IntPtr(1), "Antigravity", "Antigravity", true, 500000),
+            new(new IntPtr(2), "WhatIHaveDone - Antigravity", "Antigravity", false, 900000)
+        ], "WhatIHaveDone", requireProjectMatch: true)?.Hwnd == new IntPtr(2), "antigravity matches project window");
+        Check(AgentLauncher.TrimTrailingSlashForArg(@"D:\") == @"D:\." &&
+            AgentLauncher.TrimTrailingSlashForArg(@"D:\Beihang Proj\WhatIHaveDone\") == @"D:\Beihang Proj\WhatIHaveDone", "trim trailing slash");
+        Check(AgentLauncher.BuildTerminalLaunchArgs(@"D:\Beihang Proj", "\"C:\\Program Files\\claude.exe\" --resume abc", true)
+            == "-d \"D:\\Beihang Proj\" cmd /k \"\"C:\\Program Files\\claude.exe\" --resume abc\"", "terminal quoting");
+        Check(AgentLauncher.BuildCodexThreadUri("01a272e7-90a5-78d3-aa86-e11463645800")
+            == "codex://threads/01a272e7-90a5-78d3-aa86-e11463645800"
+            && AgentLauncher.BuildCodexThreadUri("bad id") is null, "codex thread deep link");
+        var codexIdxSession = new SessionRecord(
+            Id: SessionReader.MakeStableId("codex-idx", "01a272e7-90a5-78d3-aa86-e11463645800"),
+            RawSessionId: "01a272e7-90a5-78d3-aa86-e11463645800",
+            Source: "Codex", Title: "查找 Antigravity 2025 进展报告会话", ProjectName: "Codex 历史",
+            WorkingDirectory: "", FilePath: "session_index.jsonl", Start: DateTimeOffset.Now, LastActivity: DateTimeOffset.Now,
+            MessageCount: 1, UserMessageCount: 1, IsIndexOnly: true, RecentSnippet: "", Messages: []);
+        var codexLiveId = SessionReader.MakeStableId("codex", "01a272e7-90a5-78d3-aa86-e11463645800");
+        Check(AgentLauncher.BuildSessionMap([codexIdxSession]).ContainsKey(codexLiveId)
+            && AgentLauncher.MatchesAnyTopicSessionId(codexIdxSession, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { codexLiveId }),
+            "codex live ID maps to index-only session");
+
+        // V5 multi-topic split, explicit semantic merge, and unassigned retry without permanent skip
+        var now = DateTimeOffset.Now;
+        var splitSession = new SessionRecord(
+            Id: "s-split", RawSessionId: "s-split", Source: "Codex", Title: "准备亚马逊和 Manus 面试",
+            ProjectName: "Intern", WorkingDirectory: "D:\\Intern", FilePath: "s-split.jsonl",
+            Start: now.AddHours(-2), LastActivity: now.AddMinutes(-10), MessageCount: 4, UserMessageCount: 2,
+            IsIndexOnly: false, RecentSnippet: "亚马逊和 Manus 面试",
+            Messages: [
+                new("user", "帮我准备亚马逊 Applied Scientist 面试", now.AddHours(-2)),
+                new("assistant", "整理了亚马逊面经", now.AddHours(-1)),
+                new("user", "顺便查一下 Manus 笔试和真人面试重点", now.AddMinutes(-20)),
+                new("assistant", "整理了 Manus 面试重点", now.AddMinutes(-10))
+            ]);
+        var v5 = new MemoryDocument { SchemaVersion = 5 };
+        var splitPatch = new MemoryEvolutionPatch
+        {
+            UpsertTopics = [
+                new() { TopicId = "amazon-interview", Title = "亚马逊应用科学家面试准备", Category = "日常工作", LinkedSessionIds = ["s-split"] },
+                new() { TopicId = "manus-prep", Title = "Manus 笔试与真人面试准备", Category = "日常工作", LinkedSessionIds = ["s-split"] }
+            ]
+        };
+        var splitWork = new PendingSessionWork(splitSession, true, "", "日常工作", splitSession.Messages);
+        MemoryEngine.ApplyEvolutionPatch(v5, splitPatch, [splitWork], [splitSession], "h1", "model");
+        Check(v5.Topics.Count == 2, "v5 keeps split topics for shared session");
+        Check(v5.SyncedSessions["s-split"].AssignedTopicIds.Count == 2, "v5 cursor records all split topics");
+
+        // V5 explicit mergeTopics works (e.g. merging two stages of same project)
+        v5.Topics.Add(new TopicThread { TopicId = "manus-written", Title = "Manus 笔试作答", SessionIds = ["s-written"], LastActivity = now.AddDays(-2) });
+        v5.SyncedSessions["s-written"] = new SessionSyncCursor { SessionId = "s-written", AssignedTopicId = "manus-written", AssignedTopicIds = ["manus-written"] };
+        var mergePatch = new MemoryEvolutionPatch { MergeTopics = [new() { FromTopicId = "manus-written", IntoTopicId = "manus-prep" }] };
+        MemoryEngine.ApplyEvolutionPatch(v5, mergePatch, [], [splitSession], "h2", "model");
+        Check(v5.Topics.Count == 2 && v5.Topics.Any(t => t.TopicId == "manus-prep" && t.SessionIds.Contains("s-written")), "v5 explicit mergeTopics");
+        Check(v5.SyncedSessions["s-written"].AssignedTopicId == "manus-prep" && v5.SyncedSessions["s-written"].AssignedTopicIds.SequenceEqual(["manus-prep"]), "v5 merge updates cursor list");
+
+        // Unassigned substantive session is NOT permanently skipped when unchanged, and respects retry limit/cooldown
+        var orphanSession = new SessionRecord(
+            Id: "s-orphan", RawSessionId: "s-orphan", Source: "Antigravity", Title: "Agent design 讨论与 Manus 笔试",
+            ProjectName: "Antigravity", WorkingDirectory: "", FilePath: "s-orphan.pb",
+            Start: now.AddDays(-5), LastActivity: now.AddDays(-5), MessageCount: 6, UserMessageCount: 3,
+            IsIndexOnly: false, RecentSnippet: "Manus 笔试作答",
+            Messages: [
+                new("user", "讲讲 agent design", now.AddDays(-5)),
+                new("assistant", "要点如下", now.AddDays(-5)),
+                new("user", "帮我整理 Manus 笔试作答", now.AddDays(-5)),
+                new("assistant", "已生成作答", now.AddDays(-5))
+            ]);
+        var orphanFp = MemoryEngine.ComputeSessionFingerprint(orphanSession);
+        v5.SyncedSessions["s-orphan"] = new SessionSyncCursor
+        {
+            SessionId = "s-orphan", Source = "Antigravity", SyncedMessageCount = 6,
+            LastSyncedActivity = orphanSession.LastActivity, ContentFingerprint = orphanFp, AssignedTopicId = ""
+        };
+        var pending1 = MemoryEngine.AnalyzePendingWork([orphanSession], v5);
+        Check(pending1.Items.Any(i => i.Session.Id == "s-orphan"), "unassigned unchanged session is retried");
+        v5.SyncedSessions["s-orphan"].LastAttemptedAt = now;
+        v5.SyncedSessions["s-orphan"].UnassignedRetryCount = 1;
+        var pendingCooldown = MemoryEngine.AnalyzePendingWork([orphanSession], v5);
+        Check(!pendingCooldown.Items.Any(i => i.Session.Id == "s-orphan"), "unassigned retry respects cooldown");
+        v5.SyncedSessions["s-orphan"].LastAttemptedAt = now.AddHours(-7);
+        v5.SyncedSessions["s-orphan"].UnassignedRetryCount = MemoryEngine.MaxUnassignedRetries;
+        var pendingExhausted = MemoryEngine.AnalyzePendingWork([orphanSession], v5);
+        Check(!pendingExhausted.Items.Any(i => i.Session.Id == "s-orphan"), "unassigned retry stops at max retries");
+
+        Check(SessionReader.IsCodexInternalReviewSession("Guardian review", []), "filters guardian review by title");
+        Check(SessionReader.IsCodexInternalReviewSession("other", [new("user", "The following is the Codex agent history whose request action you are assessing", now)]), "filters guardian review by prompt");
+
+        // Cross-agent preference bootstrap -> incremental lifecycle
+        var prefWork = new Workspace();
+        prefWork.Core.Add(new Instruction("i1", "s1", "Codex", "p1", now.AddDays(-3), "执行请求", "我希望界面保持简洁美观，不要频繁加新弹窗", "", "已有回复", ["e1"], null));
+        prefWork.Core.Add(new Instruction("i2", "s2", "Antigravity", "p2", now.AddDays(-2), "执行请求", "以后输出尽量简洁直接，优先给结论", "", "已有回复", ["e2"], null));
+        prefWork.Core.Add(new Instruction("i3", "s3", "Claude Code", "p3", now.AddDays(-1), "执行请求", "不要冗余解释，直接给修改方案", "", "已有回复", ["e3"], null));
+        var bootDraft = DreamEngine.PrepareCrossAgentPreferences(prefWork, ["Codex", "Antigravity", "Claude Code"], now);
+        Check(bootDraft is { IsBootstrap: true } && bootDraft.Rows.Length == 3, "cross-agent preference bootstrap prepares all agents");
+        var bootBatch = new DreamEngine.Batch([
+            new("沟通偏好", "回复简洁优先结论", "跨项目回复保持简洁直接，优先给出结论和方案，避免冗余解释。", ["2", "3"], null)
+        ]);
+        var bootAdded = DreamEngine.ApplyCrossAgentPreferences(prefWork, bootDraft!, bootBatch, now);
+        Check(bootAdded == 1 && prefWork.Preferences.Count == 1 && prefWork.LastPreferenceDream == now, "bootstrap commits preference and sets cursor");
+        Check(DreamEngine.PrepareCrossAgentPreferences(prefWork, ["Codex", "Antigravity", "Claude Code"], now.AddHours(1)) == null, "incremental respects 12h cooldown");
+        Check(DreamEngine.PrepareCrossAgentPreferences(prefWork, ["Codex", "Antigravity", "Claude Code"], now.AddHours(13)) == null, "incremental skips when no new multi-session cues");
+        prefWork.Core.Add(new Instruction("i4", "s4", "Codex", "p4", now.AddHours(13), "执行请求", "以后代码改动默认跑完回归测试再汇报", "", "已有回复", ["e4"], null));
+        prefWork.Core.Add(new Instruction("i5", "s5", "Antigravity", "p5", now.AddHours(13.5), "执行请求", "每次修改完必须运行测试验证", "", "已有回复", ["e5"], null));
+        var incDraft = DreamEngine.PrepareCrossAgentPreferences(prefWork, ["Codex", "Antigravity", "Claude Code"], now.AddHours(14));
+        Check(incDraft is { IsBootstrap: false } && incDraft.Rows.Length == 2, "incremental only reads new instructions after cursor");
     }
 
     static void Logs(string dir)
@@ -280,6 +394,25 @@ internal static class Program
             Source = new Uri("/WhatHaveIDone;component/Styles.xaml", UriKind.Relative)
         });
         ThemeManager.Apply(app.Resources, true, .8);
+        var hub=new MemoryHub(dir,()=>new MemoryDocument(),()=>[],()=>"test",()=>Task.CompletedTask,_=>false);
+        var page=(FrameworkElement)hub.Content;
+        page.Measure(new Size(620,480));page.Arrange(new Rect(0,0,620,480));page.UpdateLayout();
+        Check(Children<TabControl>(page).Single().Items.Count==3,"memory hub opens at minimum size");
+        if(Environment.GetEnvironmentVariable("WHID_HUB_PREVIEW") is {Length:>0} output)
+        {
+            var items=ClientReceipt.Clients.Select((id,i)=>new{Name=id,Event=i>2?"暂无记录":i==1?"无变化":"完整快照",
+                Checked=i>2?"—":"12-20 09:10:20",Delivered=i>2?"—":"12-20 09:08:10",Version=i>2?"—":"5DC3AF09622008E11B02"}).ToArray();
+            Children<TextBlock>(page).First(x=>x.Text=="记忆与同步").Text="记忆与同步 · 示例数据";
+            Children<DataGrid>(page).Single().ItemsSource=items;
+            page.Measure(new Size(780,640));page.Arrange(new Rect(0,0,780,640));page.UpdateLayout();
+            var bitmap=new RenderTargetBitmap(780,640,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(page);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream=File.Create(output);
+            png.Save(stream);
+        }
+        hub.Close();
         var original = (SolidColorBrush)ThemeManager.GetBrush("CardBgBrush");
         var oldAlpha = original.Color.A;
         ThemeManager.Apply(app.Resources, true, .55);

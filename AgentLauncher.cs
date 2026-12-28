@@ -20,10 +20,28 @@ internal static class AgentLauncher
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -38,7 +56,16 @@ internal static class AgentLauncher
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int dwProcessId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -49,10 +76,24 @@ internal static class AgentLauncher
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
     private const int SW_RESTORE = 9;
     private const int SW_SHOW = 5;
+    private const uint GW_OWNER = 4;
+    private const int GWL_EXSTYLE = -20;
+    private const long WS_EX_TOOLWINDOW = 0x00000080L;
+    private const int DWMWA_CLOAKED = 14;
+    private const int ASFW_ANY = -1;
 
-    private sealed record TopWindowInfo(IntPtr Hwnd, string Title, string ProcessName);
+    private static long GetExStyle(IntPtr hWnd) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, GWL_EXSTYLE).ToInt64() : GetWindowLong32(hWnd, GWL_EXSTYLE);
+
+    internal sealed record TopWindowInfo(IntPtr Hwnd, string Title, string ProcessName, bool IsMinimized = false, long Area = 0);
 
     public static string JumpToSession(SessionRecord session)
     {
@@ -66,15 +107,45 @@ internal static class AgentLauncher
         };
     }
 
+    internal static string? BuildCodexThreadUri(string? rawSessionId) =>
+        ValidSessionId(rawSessionId) ? $"codex://threads/{rawSessionId}" : null;
+
+    internal static bool MatchesAnyTopicSessionId(SessionRecord s, HashSet<string> idSet)
+    {
+        if (idSet.Contains(s.Id)) return true;
+        if (string.Equals(s.Source, "Codex", StringComparison.OrdinalIgnoreCase) && ValidSessionId(s.RawSessionId))
+        {
+            if (idSet.Contains(SessionReader.MakeStableId("codex", s.RawSessionId))
+                || idSet.Contains(SessionReader.MakeStableId("codex-idx", s.RawSessionId)))
+                return true;
+        }
+        return false;
+    }
+
+    internal static Dictionary<string, SessionRecord> BuildSessionMap(IReadOnlyList<SessionRecord> allSessions)
+    {
+        var map = new Dictionary<string, SessionRecord>(StringComparer.OrdinalIgnoreCase);
+        // Prefer live (non-index-only) sessions over index-only fallbacks when both exist
+        foreach (var s in allSessions.OrderBy(x => x.IsIndexOnly).ThenByDescending(x => x.LastActivity))
+        {
+            map.TryAdd(s.Id, s);
+            if (string.Equals(s.Source, "Codex", StringComparison.OrdinalIgnoreCase) && ValidSessionId(s.RawSessionId))
+            {
+                map.TryAdd(SessionReader.MakeStableId("codex", s.RawSessionId), s);
+                map.TryAdd(SessionReader.MakeStableId("codex-idx", s.RawSessionId), s);
+            }
+        }
+        return map;
+    }
+
     public static string JumpToTopic(TopicThread topic, IReadOnlyList<SessionRecord> allSessions, string? preferredSource = null)
     {
-        var sessionMap = allSessions
-            .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var sessionMap = BuildSessionMap(allSessions);
 
         var linked = topic.SessionIds
             .Where(id => sessionMap.ContainsKey(id))
             .Select(id => sessionMap[id])
+            .DistinctBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(s => s.LastActivity)
             .ToList();
 
@@ -82,7 +153,13 @@ internal static class AgentLauncher
         if (!string.IsNullOrWhiteSpace(preferredSource))
         {
             target = linked.FirstOrDefault(s => string.Equals(s.Source, preferredSource, StringComparison.OrdinalIgnoreCase));
-            if (target is null) return $"该话题暂无 {preferredSource} 的可用会话";
+            if (target is null)
+            {
+                // If the topic badge explicitly lists this source, still activate/launch that agent instead of dead-ending
+                if (topic.Sources.Any(src => string.Equals(src, preferredSource, StringComparison.OrdinalIgnoreCase)))
+                    return LaunchAgentRoot(preferredSource);
+                return $"该话题暂无 {preferredSource} 的可用会话";
+            }
         }
         else
         {
@@ -97,43 +174,63 @@ internal static class AgentLauncher
         return LaunchAgentRoot(src);
     }
 
-    private static string JumpToAntigravity(SessionRecord s)
+    internal static TopWindowInfo? MatchAntigravityWindow(IReadOnlyList<TopWindowInfo> windows, string? projectName, bool requireProjectMatch, string? sessionTitle = null)
     {
-        var windows = GetVisibleTopWindows();
         var agWindows = windows.Where(w =>
             w.ProcessName.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)
             || w.Title.EndsWith("- Antigravity", StringComparison.OrdinalIgnoreCase)
-            || w.Title.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)).ToList();
+            || w.Title.Equals("Antigravity", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.ProcessName.Equals("Antigravity", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(w => w.Area)
+            .ToList();
 
-        // 1. Exact workspace/project window match
-        if (!string.IsNullOrWhiteSpace(s.ProjectName) && !s.ProjectName.Equals("Antigravity", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(sessionTitle) && sessionTitle.Length >= 4)
         {
-            var exact = agWindows.FirstOrDefault(w => w.Title.Contains(s.ProjectName, StringComparison.OrdinalIgnoreCase));
-            if (exact is not null && ActivateWindow(exact.Hwnd))
-                return $"已切回 Antigravity · {s.ProjectName}";
+            var titlePrefix = sessionTitle.Length > 14 ? sessionTitle[..14] : sessionTitle;
+            var byTitle = agWindows.FirstOrDefault(w => w.Title.Contains(titlePrefix, StringComparison.OrdinalIgnoreCase));
+            if (byTitle is not null) return byTitle;
         }
 
-        // 2. Open real project workspace directory directly in Antigravity if available
+        if (!string.IsNullOrWhiteSpace(projectName) && !projectName.Equals("Antigravity", StringComparison.OrdinalIgnoreCase))
+        {
+            var exact = agWindows.FirstOrDefault(w => w.Title.Contains(projectName, StringComparison.OrdinalIgnoreCase));
+            if (exact is not null) return exact;
+        }
+
+        return requireProjectMatch ? null : agWindows.FirstOrDefault();
+    }
+
+    private static string ShortLabel(SessionRecord s)
+    {
+        var raw = !string.IsNullOrWhiteSpace(s.Title) ? s.Title.Trim() : s.ProjectName.Trim();
+        return raw.Length > 18 ? raw[..18] + "…" : raw;
+    }
+
+    private static string JumpToAntigravity(SessionRecord s)
+    {
+        var windows = GetVisibleTopWindows();
+
+        // 1. Exact conversation title or workspace/project window match
+        var exact = MatchAntigravityWindow(windows, s.ProjectName, requireProjectMatch: true, sessionTitle: s.Title);
+        if (exact is not null && ActivateWindow(exact.Hwnd))
+            return $"已切回 Antigravity · {ShortLabel(s)}";
+
+        // 2. If Antigravity Desktop is already running, focus it directly rather than passing a folder arg
+        //    (Antigravity Hub's second-instance handler ignores directory paths and currently has no URI route for existing conversations).
+        var existingWin = MatchAntigravityWindow(windows, s.ProjectName, requireProjectMatch: false);
+        if (existingWin is not null && ActivateWindow(existingWin.Hwnd))
+        {
+            var label = ShortLabel(s);
+            return string.IsNullOrWhiteSpace(label)
+                ? "已切回 Antigravity 窗口"
+                : $"已切回 Antigravity（该端暂不支持直达旧会话，请在左侧找「{label}」）";
+        }
+
+        // 3. Not running yet: launch Antigravity Desktop
         var agExe = FindAntigravityExe();
-        bool hasRealProjectDir = !string.IsNullOrWhiteSpace(s.WorkingDirectory)
-                                 && Directory.Exists(s.WorkingDirectory)
-                                 && !s.WorkingDirectory.Contains("\\.gemini\\antigravity\\brain", StringComparison.OrdinalIgnoreCase);
-
-        if (!string.IsNullOrWhiteSpace(agExe) && hasRealProjectDir)
-        {
-            StartDetached(agExe, $"\"{s.WorkingDirectory}\"");
-            return $"已在 Antigravity 打开 {s.ProjectName}";
-        }
-
-        // 3. Bring any open Antigravity window forward
-        if (agWindows.Count > 0 && ActivateWindow(agWindows[0].Hwnd))
-            return "已切回 Antigravity 窗口";
-
-        if (!string.IsNullOrWhiteSpace(agExe))
-        {
-            StartDetached(agExe, "");
+        if (!string.IsNullOrWhiteSpace(agExe) && StartDetached(agExe, ""))
             return "已启动 Antigravity";
-        }
 
         return OpenDirectoryFallback(s);
     }
@@ -141,27 +238,24 @@ internal static class AgentLauncher
     private static string JumpToCage(SessionRecord s)
     {
         var windows = GetVisibleTopWindows();
-        var cageWin = windows.FirstOrDefault(w =>
+        var cageWin = windows.Where(w =>
             w.ProcessName.Equals("Cage", StringComparison.OrdinalIgnoreCase)
             || w.Title.Contains("Claude Cage", StringComparison.OrdinalIgnoreCase)
-            || w.Title.Equals("Cage", StringComparison.OrdinalIgnoreCase));
+            || w.Title.Equals("Cage", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.Area)
+            .FirstOrDefault();
 
         if (cageWin is not null && ActivateWindow(cageWin.Hwnd))
             return $"已切回 Claude Cage · {s.ProjectName}";
 
         var cageCli = FindCageCliExe();
-        if (!string.IsNullOrWhiteSpace(cageCli))
-        {
-            StartDetached(cageCli, "up", hideWindow: true);
+        if (!string.IsNullOrWhiteSpace(cageCli) && StartDetached(cageCli, "up", hideWindow: true))
             return "已唤起 Claude Cage 工作台";
-        }
 
         var cageGui = FindCageGuiExe();
-        if (!string.IsNullOrWhiteSpace(cageGui))
-        {
-            StartDetached(cageGui, "");
+        if (!string.IsNullOrWhiteSpace(cageGui) && StartDetached(cageGui, ""))
             return "已启动 Claude Cage";
-        }
 
         return "未找到 Cage 启动程序";
     }
@@ -173,10 +267,13 @@ internal static class AgentLauncher
         // 1. Check for an active terminal / IDE window running Claude in this project
         if (!string.IsNullOrWhiteSpace(s.ProjectName))
         {
-            var termMatch = windows.FirstOrDefault(w =>
+            var termMatch = windows.Where(w =>
                 IsTerminalOrEditorProcess(w.ProcessName)
                 && w.Title.Contains(s.ProjectName, StringComparison.OrdinalIgnoreCase)
-                && w.Title.Contains("claude", StringComparison.OrdinalIgnoreCase));
+                && w.Title.Contains("claude", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(w => w.IsMinimized)
+                .ThenByDescending(w => w.Area)
+                .FirstOrDefault();
             if (termMatch is not null && ActivateWindow(termMatch.Hwnd))
                 return $"已切回 Claude 会话窗口 · {s.ProjectName}";
         }
@@ -187,51 +284,103 @@ internal static class AgentLauncher
             ? s.WorkingDirectory
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        if (!string.IsNullOrWhiteSpace(claudeCli) && ValidSessionId(s.RawSessionId))
+        if (!string.IsNullOrWhiteSpace(claudeCli) && ValidSessionId(s.RawSessionId)
+            && LaunchInTerminal(cwd, $"\"{claudeCli}\" --resume {s.RawSessionId}"))
         {
-            LaunchInTerminal(cwd, $"\"{claudeCli}\" --resume {s.RawSessionId}");
             return $"已在终端恢复 Claude 会话 · {s.ProjectName}";
         }
 
-        // 3. Otherwise focus or launch Claude Desktop App (claude-desktop.exe)
-        var claudeAppWin = windows.FirstOrDefault(w =>
-            w.ProcessName.Contains("claude", StringComparison.OrdinalIgnoreCase)
-            && !w.ProcessName.Equals("Cage", StringComparison.OrdinalIgnoreCase));
+        // 3. Fallback to any active terminal running Claude
+        var anyClaudeTerm = windows.Where(w =>
+            IsTerminalOrEditorProcess(w.ProcessName)
+            && w.Title.Contains("claude", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.Area)
+            .FirstOrDefault();
+        if (anyClaudeTerm is not null && ActivateWindow(anyClaudeTerm.Hwnd))
+            return "已切回 Claude 终端窗口";
+
+        // 4. Otherwise focus or launch Claude Desktop App (claude-desktop.exe / Claude.exe)
+        var claudeAppWin = windows.Where(w =>
+            w.ProcessName.Equals("Claude", StringComparison.OrdinalIgnoreCase)
+            || w.ProcessName.Equals("claude-desktop", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.Area)
+            .FirstOrDefault();
         if (claudeAppWin is not null && ActivateWindow(claudeAppWin.Hwnd))
             return "已切回 Claude 桌面端";
 
         var claudeDesktopExe = FindClaudeDesktopExe();
-        if (!string.IsNullOrWhiteSpace(claudeDesktopExe))
-        {
-            StartDetached(claudeDesktopExe, "");
+        if (!string.IsNullOrWhiteSpace(claudeDesktopExe) && StartDetached(claudeDesktopExe, ""))
             return "已启动 Claude 桌面端";
-        }
 
         return OpenDirectoryFallback(s);
+    }
+
+    internal static TopWindowInfo? MatchCodexWindow(IReadOnlyList<TopWindowInfo> windows, string? projectName)
+    {
+        bool HasProject(TopWindowInfo w) =>
+            !string.IsNullOrWhiteSpace(projectName)
+            && !projectName.Equals("Codex", StringComparison.OrdinalIgnoreCase)
+            && !projectName.Equals("Codex 历史", StringComparison.OrdinalIgnoreCase)
+            && w.Title.Contains(projectName, StringComparison.OrdinalIgnoreCase);
+
+        // 1. Dedicated Codex / ChatGPT Desktop app windows (never match random browser/IDE tabs)
+        var appWindows = windows.Where(w =>
+            w.ProcessName.Contains("codex", StringComparison.OrdinalIgnoreCase)
+            || w.ProcessName.Equals("chatgpt-desktop", StringComparison.OrdinalIgnoreCase)
+            || w.ProcessName.Equals("chatgpt", StringComparison.OrdinalIgnoreCase)
+            || (w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+                && (w.Title.Equals("Codex", StringComparison.OrdinalIgnoreCase)
+                    || w.Title.EndsWith("- Codex", StringComparison.OrdinalIgnoreCase))))
+            .OrderByDescending(HasProject)
+            .ThenBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.Area)
+            .ToList();
+        if (appWindows.Count > 0) return appWindows[0];
+
+        // 2. Active terminal/editor running Codex
+        return windows.Where(w =>
+            IsTerminalOrEditorProcess(w.ProcessName)
+            && w.Title.Contains("codex", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(HasProject)
+            .ThenBy(w => w.IsMinimized)
+            .ThenByDescending(w => w.Area)
+            .FirstOrDefault();
     }
 
     private static string JumpToCodex(SessionRecord s)
     {
         var windows = GetVisibleTopWindows();
-
-        // 1. Focus active Codex Desktop App or terminal running Codex
-        var codexWin = windows.FirstOrDefault(w =>
-            w.ProcessName.Contains("codex", StringComparison.OrdinalIgnoreCase)
-            || w.ProcessName.Equals("chatgpt-desktop", StringComparison.OrdinalIgnoreCase)
-            || w.Title.Contains("Codex", StringComparison.OrdinalIgnoreCase));
-
-        if (codexWin is not null && ActivateWindow(codexWin.Hwnd))
-            return $"已切回 Codex · {s.ProjectName}";
-
-        // 2. Launch Codex Windows Store / Desktop App if installed
+        var codexWin = MatchCodexWindow(windows, s.ProjectName);
         var codexAppAlias = FindCodexDesktopAppLaunchTarget();
-        if (!string.IsNullOrWhiteSpace(codexAppAlias))
+        var threadUri = BuildCodexThreadUri(s.RawSessionId);
+
+        // 1. Deep-link directly to the exact Codex Desktop thread (`codex://threads/<id>`) whenever Codex Desktop is installed/open
+        if (!string.IsNullOrWhiteSpace(threadUri) && (!string.IsNullOrWhiteSpace(codexAppAlias) || codexWin is not null))
         {
-            StartDetached("explorer.exe", codexAppAlias);
-            return "已启动 Codex 桌面端";
+            if (StartDetached(threadUri, ""))
+            {
+                if (codexWin is not null) ActivateWindow(codexWin.Hwnd);
+                var label = ShortLabel(s);
+                return string.IsNullOrWhiteSpace(label) ? "已在 Codex 打开目标会话" : $"已在 Codex 打开 · {label}";
+            }
         }
 
-        // 3. Fallback to `codex resume <id>` in terminal if CLI is installed
+        // 2. Focus active Codex Desktop App or terminal running Codex
+        if (codexWin is not null && ActivateWindow(codexWin.Hwnd))
+            return $"已切回 Codex · {ShortLabel(s)}";
+
+        // 3. Launch Codex Windows Store / Desktop App if installed
+        if (!string.IsNullOrWhiteSpace(codexAppAlias))
+        {
+            bool launched = codexAppAlias.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                ? StartDetached("explorer.exe", codexAppAlias)
+                : StartDetached(codexAppAlias, "");
+            if (launched) return "已启动 Codex 桌面端";
+        }
+
+        // 4. Fallback to `codex resume <id>` in terminal if CLI is installed
         var codexCli = FindCodexCliExe();
         var cwd = !string.IsNullOrWhiteSpace(s.WorkingDirectory) && Directory.Exists(s.WorkingDirectory)
             ? s.WorkingDirectory
@@ -239,8 +388,8 @@ internal static class AgentLauncher
         if (!string.IsNullOrWhiteSpace(codexCli))
         {
             var args = ValidSessionId(s.RawSessionId) ? $"\"{codexCli}\" resume {s.RawSessionId}" : $"\"{codexCli}\"";
-            LaunchInTerminal(cwd, args);
-            return $"已在终端打开 Codex · {s.ProjectName}";
+            if (LaunchInTerminal(cwd, args))
+                return $"已在终端打开 Codex · {ShortLabel(s)}";
         }
 
         return OpenDirectoryFallback(s);
@@ -254,9 +403,9 @@ internal static class AgentLauncher
 
     private static string OpenDirectoryFallback(SessionRecord s)
     {
-        if (!string.IsNullOrWhiteSpace(s.WorkingDirectory) && Directory.Exists(s.WorkingDirectory))
+        if (!string.IsNullOrWhiteSpace(s.WorkingDirectory) && Directory.Exists(s.WorkingDirectory)
+            && StartDetached("explorer.exe", $"\"{TrimTrailingSlashForArg(s.WorkingDirectory)}\""))
         {
-            StartDetached("explorer.exe", $"\"{s.WorkingDirectory}\"");
             return $"已打开工作目录：{s.ProjectName}";
         }
         return "未找到对应 Agent 窗口或本地目录";
@@ -327,9 +476,14 @@ internal static class AgentLauncher
             var winApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps");
             if (Directory.Exists(winApps))
             {
+                var directAlias = Path.Combine(winApps, "codex.exe");
+                if (File.Exists(directAlias)) return directAlias;
+
                 var pkgDir = Directory.EnumerateDirectories(winApps, "OpenAI.Codex_*").FirstOrDefault();
                 if (!string.IsNullOrWhiteSpace(pkgDir))
                 {
+                    var pkgExe = Directory.EnumerateFiles(pkgDir, "*.exe").FirstOrDefault();
+                    if (!string.IsNullOrWhiteSpace(pkgExe)) return pkgExe;
                     var pkgFamily = Path.GetFileName(pkgDir);
                     return $"shell:AppsFolder\\{pkgFamily}!App";
                 }
@@ -376,33 +530,53 @@ internal static class AgentLauncher
         id is { Length: > 0 and <= 256 } && char.IsAsciiLetterOrDigit(id[0])
         && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    private static void LaunchInTerminal(string cwd, string command)
+    internal static string TrimTrailingSlashForArg(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+        var trimmed = path.Trim();
+        // Drive root like "D:\" would escape the closing quote in argv (`"D:\"`). Use "D:\."
+        if (trimmed.Length == 3 && trimmed[1] == ':' && trimmed[2] is '\\' or '/')
+            return trimmed + ".";
+        return trimmed.TrimEnd('\\', '/');
+    }
+
+    internal static string BuildTerminalLaunchArgs(string cwd, string command, bool useWindowsTerminal)
+    {
+        var safeCwd = TrimTrailingSlashForArg(cwd);
+        // Double-wrap for cmd.exe /k so quoted executable paths with spaces are never stripped.
+        return useWindowsTerminal
+            ? $"-d \"{safeCwd}\" cmd /k \"{command}\""
+            : $"/k \"cd /d \"{safeCwd}\" && {command}\"";
+    }
+
+    private static bool LaunchInTerminal(string cwd, string command)
     {
         var wt = FindOnPath("wt.exe")
                  ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "wt.exe");
         if (File.Exists(wt))
         {
-            StartDetached(wt, $"-d \"{cwd}\" cmd /k {command}");
+            return StartDetached(wt, BuildTerminalLaunchArgs(cwd, command, useWindowsTerminal: true));
         }
-        else
-        {
-            StartDetached("cmd.exe", $"/k cd /d \"{cwd}\" && {command}");
-        }
+        return StartDetached("cmd.exe", BuildTerminalLaunchArgs(cwd, command, useWindowsTerminal: false));
     }
 
-    private static void StartDetached(string fileName, string arguments, bool hideWindow = false)
+    private static bool StartDetached(string fileName, string arguments, bool hideWindow = false)
     {
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = fileName,
                 Arguments = arguments,
                 UseShellExecute = !hideWindow,
                 CreateNoWindow = hideWindow
             });
+            return !hideWindow || proc is not null;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
     }
 
     // ==================== WIN32 CROSS-MONITOR WINDOW ACTIVATION ====================
@@ -416,11 +590,28 @@ internal static class AgentLauncher
         EnumWindows((hwnd, _) =>
         {
             if (!IsWindowVisible(hwnd)) return true;
+            // Skip owned popups/overlays and WS_EX_TOOLWINDOW helpers
+            if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return true;
+            if ((GetExStyle(hwnd) & WS_EX_TOOLWINDOW) != 0) return true;
+            // Skip DWM-cloaked UWP/virtual-desktop/hidden Electron frames
+            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+
             int len = GetWindowTextLength(hwnd);
             if (len <= 0) return true;
 
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0 || pid == selfPid) return true;
+
+            bool isMinimized = IsIconic(hwnd);
+            long area = 0;
+            if (!isMinimized && GetWindowRect(hwnd, out var rect))
+            {
+                long w = Math.Max(0, rect.Right - rect.Left);
+                long h = Math.Max(0, rect.Bottom - rect.Top);
+                if (w < 80 || h < 40) return true; // Skip tiny/zero-size helper windows
+                area = w * h;
+            }
 
             var sb = new StringBuilder(len + 2);
             GetWindowText(hwnd, sb, sb.Capacity);
@@ -434,7 +625,7 @@ internal static class AgentLauncher
                 procNameCache[pid] = pName;
             }
 
-            list.Add(new TopWindowInfo(hwnd, title, pName));
+            list.Add(new TopWindowInfo(hwnd, title, pName, isMinimized, area));
             return true;
         }, IntPtr.Zero);
 
@@ -443,7 +634,7 @@ internal static class AgentLauncher
 
     private static bool ActivateWindow(IntPtr hwnd)
     {
-        if (hwnd == IntPtr.Zero) return false;
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
         try
         {
             if (IsIconic(hwnd))
@@ -451,21 +642,33 @@ internal static class AgentLauncher
             else
                 ShowWindow(hwnd, SW_SHOW);
 
+            AllowSetForegroundWindow(ASFW_ANY);
+
             var fg = GetForegroundWindow();
             uint curThread = GetCurrentThreadId();
             uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+            uint targetThread = GetWindowThreadProcessId(hwnd, out _);
 
-            if (fgThread != 0 && fgThread != curThread)
+            bool attachedFg = fgThread != 0 && fgThread != curThread && AttachThreadInput(curThread, fgThread, true);
+            bool attachedTarget = targetThread != 0 && targetThread != curThread && targetThread != fgThread
+                                  && AttachThreadInput(curThread, targetThread, true);
+            try
             {
-                AttachThreadInput(curThread, fgThread, true);
-                SetForegroundWindow(hwnd);
-                AttachThreadInput(curThread, fgThread, false);
-            }
-            else
-            {
+                BringWindowToTop(hwnd);
                 SetForegroundWindow(hwnd);
             }
-            return true;
+            finally
+            {
+                if (attachedTarget) AttachThreadInput(curThread, targetThread, false);
+                if (attachedFg) AttachThreadInput(curThread, fgThread, false);
+            }
+
+            if (GetForegroundWindow() != hwnd)
+            {
+                SwitchToThisWindow(hwnd, true);
+            }
+
+            return GetForegroundWindow() == hwnd || (IsWindowVisible(hwnd) && !IsIconic(hwnd));
         }
         catch
         {

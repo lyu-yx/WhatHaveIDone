@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <StartupObject>WhatHaveIDone.EntryPoint</StartupObject>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -19,4 +20,11 @@
     <InternalsVisibleTo Include="Regression" />
     <Resource Include="Assets\WhatHaveIDone.ico" />
   </ItemGroup>
+  <Target Name="BuildMcpBridge" AfterTargets="Build" Condition="Exists('$(TargetDir)WhatHaveIDone.exe')">
+    <Copy SourceFiles="$(TargetDir)WhatHaveIDone.exe" DestinationFiles="$(TargetDir)WhidMcpBridge.exe" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishMcpBridge" AfterTargets="Publish" Condition="Exists('$(PublishDir)WhatHaveIDone.exe')">
+    <Copy SourceFiles="$(PublishDir)WhatHaveIDone.exe" DestinationFiles="$(PublishDir)WhidMcpBridge.exe" />
+    <Copy SourceFiles="$(PublishDir)WhatHaveIDone.exe" DestinationFiles="$(PublishDir)WhidMemoryHub.exe" />
+  </Target>
 </Project>

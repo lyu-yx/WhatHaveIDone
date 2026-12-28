@@ -128,4 +128,41 @@ public partial class MainWindow
         }
         finally { _dreamRunning=false; }
     }
+
+    private DateTime _prefDreamCheck;
+    private async Task TryPreferenceBootstrapOrDreamAsync()
+    {
+        if(!_liveSources || _dreamRunning || _isUpdating || _manualPending || _isExiting || _isModalDialogOpen ||
+            !_settings.EnableHistoryDream || !_settings.AutoEvolve || _store.ReadOnly ||
+            DateTime.UtcNow<_prefDreamCheck)return;
+        _prefDreamCheck=DateTime.UtcNow.AddMinutes(3);
+        if(!GeminiClient.HasApiKeyConfigured())return;
+        var now=DateTimeOffset.Now;
+        var draft=DreamEngine.PrepareCrossAgentPreferences(_memory.Work,EnabledSources(),now);
+        if(draft==null)return;
+        _dreamRunning=true;
+        try
+        {
+            var batch=await GeminiClient.DreamAsync(draft.Prompt,!draft.IsBootstrap,_lifetime.Token,preferences:true);
+            if(_isExiting || !_settings.EnableHistoryDream || !_settings.AutoEvolve)return;
+            var next=MemoryStore.Clone(_memory);
+            var added=DreamEngine.ApplyCrossAgentPreferences(next.Work,draft,batch,now);
+            if(!_store.Save(next)){ShowStorageNotice(_store.Warning??"跨 Agent 偏好保存失败");return;}
+            _memory=next;
+            if(added>0)
+            {
+                FooterStatusText.Text=draft.IsBootstrap
+                    ? $"已完成跨 Agent 个人记忆初始化（新增 {added} 条）"
+                    : $"增量归纳新增 {added} 条个人偏好";
+                _statusUntil=DateTimeOffset.Now.AddSeconds(12);
+                if(TabCoreMemory.IsChecked==true)RenderCurrentTab(false);
+            }
+        }
+        catch(Exception ex)
+        {
+            _prefDreamCheck=DateTime.UtcNow.AddMinutes(30);
+            FooterStatusText.Text="个人偏好整理暂缓 · "+DisclosureFilter.Clean(ex.Message);
+        }
+        finally { _dreamRunning=false; }
+    }
 }

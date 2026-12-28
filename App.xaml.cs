@@ -9,6 +9,21 @@ using System.Windows;
 
 namespace WhatHaveIDone;
 
+internal static class EntryPoint
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        // Prompt checks run on every turn. Do not load WPF themes or initialize a desktop window.
+        if (args is ["--memory-hook", var client]) return MemoryHook.Run(client,AutoMemory.Root);
+        if (args is ["--memory-hook", var adapter, "--data-dir", var root] && Path.IsPathFullyQualified(root))
+            return MemoryHook.Run(adapter,Path.GetFullPath(root));
+        if (args.Contains("--memory-hook")) return 2;
+        App.Main();
+        return Environment.ExitCode;
+    }
+}
+
 public partial class App : Application
 {
     private const string MutexName = "WhatHaveIDone.SingleInstance.v2";
@@ -41,7 +56,8 @@ public partial class App : Application
         };
 
         // Native local stdio MCP Server mode: runs cleanly without creating any WPF window or touching GUI mutex
-        if (e.Args.Any(a => string.Equals(a, "--mcp", StringComparison.OrdinalIgnoreCase)))
+        var bridge = e.Args.Contains("--mcp-bridge", StringComparer.OrdinalIgnoreCase);
+        if (bridge || e.Args.Contains("--mcp", StringComparer.OrdinalIgnoreCase))
         {
             var dataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -49,7 +65,20 @@ public partial class App : Application
             var idx = Array.FindIndex(e.Args, a => string.Equals(a, "--data-dir", StringComparison.OrdinalIgnoreCase));
             if (idx >= 0 && idx + 1 < e.Args.Length && !string.IsNullOrWhiteSpace(e.Args[idx + 1]))
                 dataDir = e.Args[idx + 1];
-            Shutdown(McpServer.RunStdio(dataDir));
+            Shutdown(bridge ? McpBridge.Run(dataDir) : McpServer.RunStdio(dataDir));
+            return;
+        }
+
+        if (e.Args is ["--memory-hub"] || (e.Args.Length==0 &&
+            string.Equals(Path.GetFileName(Environment.ProcessPath),"WhidMemoryHub.exe",StringComparison.OrdinalIgnoreCase)))
+        {
+            MemoryHub.ShowStandalone();
+            Shutdown();
+            return;
+        }
+        if (e.Args.Contains("--enable-auto-memory", StringComparer.OrdinalIgnoreCase))
+        {
+            Shutdown(AutoMemory.Enable(AutoMemory.Home) ? 0 : 1);
             return;
         }
 
