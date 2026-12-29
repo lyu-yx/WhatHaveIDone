@@ -4,10 +4,10 @@
 
 # WhatHaveIDone
 
-**Pick up a coding task in another agent with the results, open questions and next steps intact.**
+**Keep your AI memory in your own hands—switch accounts or coding agents with your preferences, results, and next steps intact.**
 
-WhatHaveIDone reads local Claude Code, Codex and Antigravity sessions on Windows.<br/>
-Review the work in a sidebar and share relevant context through MCP or hooks.
+WhatHaveIDone stores local Claude Code, Codex and Antigravity sessions and durable memory on Windows.<br/>
+Never lose accumulated context to an account ban or tool switch—review work in a desktop sidebar and hand off relevant context through MCP or hooks.
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -23,6 +23,10 @@ Review the work in a sidebar and share relevant context through MCP or hooks.
 ## See It in Action
 
 You asked Claude Code to index photo locations. Codex then ran the offline tests. Before another agent takes over, one distinction matters. **All 18 offline tests passed. Mixed-language search still needs verification.**
+
+<p align="center">
+  <img src="docs/demo-sync.gif" width="88%" alt="Animated cross-agent memory handoff: decisions from Claude Code automatically surface when switching to Codex" />
+</p>
 
 <p align="center">
   <img src="docs/handoff.png" width="47%" alt="Handoff view with the latest reports and an unverified result" />
@@ -55,14 +59,18 @@ Pass the same `cwd` to all four calls. Original files may contain unredacted mat
 
 **Reuse comes first.** WhatHaveIDone checks curated notes and existing summaries, then extracts useful results from replies locally. Task maps, handoffs and change detection need no model key. Topic summarization skips sessions with matching local evidence and waits for unanswered requests. Clicking Sync with no changes no longer triggers a 60-day reanalysis. Background preference extraction and translation have separate schedules.
 
+### Sidebar Walkthrough & Adaptive Themes
+
+Pin a next step with `＋`. Checking it off also updates the source thread. Inspect preferences in **Memory**, or search by keyword in **Sessions** to jump straight back to the original conversation.
+
+<p align="center">
+  <img src="docs/demo-sidebar.gif" width="444" alt="Checking a task, inspecting preferences and searching sessions" />
+</p>
+
 <details>
-<summary>See the focus board, preferences and a nine-second walkthrough</summary>
+<summary>See side-by-side light and dark desktop dock views</summary>
 
 <img src="docs/ui-showcase.png" width="100%" alt="Light and dark WPF sidebar views rendered with sample data" />
-
-Pin a next step with ＋. Checking it off also updates the source thread. Search by keyword in Sessions to find the original conversation.
-
-<p align="center"><img src="docs/demo-sidebar.gif" width="444" alt="Checking a task, inspecting preferences and searching sessions" /></p>
 
 </details>
 
@@ -79,9 +87,9 @@ cd WhatHaveIDone
 .\release\WhatHaveIDone.exe
 ```
 
-### Run a portable build
+### Run a portable build (recommended)
 
-Extract the whole archive into a permanent folder.
+Download `WhatHaveIDone-Windows-latest.zip` from [GitHub Releases](https://github.com/lyu-yx/WhatHaveIDone/releases/latest) and extract the whole archive into a permanent folder.
 
 1. Ensure [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) is installed on Windows.
 2. Run `WhatHaveIDone.exe`. Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> to toggle the sidebar, or drag the title bar to either screen edge to dock it.
@@ -149,7 +157,16 @@ OPENAI_MODEL=qwen2.5:7b
 3. **Extended MCP Clients** — Also supports **VS Code Copilot**, **Windsurf**, and **OpenCode** via `scripts/Install-MemoryClients.ps1`.
 4. **Monitor & Sync** — Open **Settings → Memory & Sync** or run `release\WhidMemoryHub.exe` to inspect per-client delivery receipts, review extracted suggestions, or sync preferences across machines using your own private sync folder.
 
+<p align="center">
+  <img src="docs/demo-hub.gif" width="88%" alt="Memory Hub walkthrough: client receipts, manual review of shared suggestions, and device sync" />
+</p>
+
+<details>
+<summary>See the real WPF client activity table screenshot</summary>
+
 <img src="docs/memory-hub.png" width="100%" alt="Memory Hub activity panel showing per-client sync status, check times, last delivery, and fingerprint" />
+
+</details>
 
 ### Client Auto-Discovery & Custom Path Configuration
 

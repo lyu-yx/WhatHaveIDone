@@ -4,10 +4,10 @@
 
 # WhatHaveIDone
 
-**换个编程助手，把进展、待确认项和下一步完整接过来。**
+**把 AI 记忆掌握在自己手里——换账号、换编程助手，进展、偏好和下一步依然完整接过来。**
 
-WhatHaveIDone 在 Windows 本机读取 Claude Code、Codex 和 Antigravity 的会话记录，<br/>
-在桌面侧边栏梳理任务与偏好，并通过 MCP 或钩子把相关上下文交接给下一个助手。
+WhatHaveIDone 在 Windows 本机沉淀 Claude Code、Codex 和 Antigravity 的会话记录与长期记忆，<br/>
+不依赖单一云端账号，彻底避免封号或切换工具后记忆丢失；通过桌面侧边栏统一梳理，并借由 MCP 或钩子把相关上下文交接给下一个助手。
 
 [English](README.md) · **简体中文**
 
@@ -23,6 +23,10 @@ WhatHaveIDone 在 Windows 本机读取 Claude Code、Codex 和 Antigravity 的�
 ## 操作演示
 
 假设你先让 **Claude Code** 为照片库建立位置索引，接着让 **Codex** 跑完离线测试。在把任务交给下一位助手前，有一点最关键：**18 项离线测试已通过，但中英文混合检索仍待验证。**
+
+<p align="center">
+  <img src="docs/demo-sync.gif" width="88%" alt="跨助手记忆流转动画演示：在 Claude Code 沉淀偏好与方案，切到 Codex 自动命中本地记忆" />
+</p>
 
 <p align="center">
   <img src="docs/handoff.png" width="47%" alt="任务接力页展示最近报告与待核实结果" />
@@ -55,14 +59,18 @@ WhatHaveIDone 在 Windows 本机读取 Claude Code、Codex 和 Antigravity 的�
 
 **先复用，再补充。** 优先取人工确认的结论和已有摘要，再从当前轮回复本地提取。任务导图、交接查询和变化检查无需模型密钥。如果结论与最新回复的证据编号一致，主线整理就跳过该会话。还没收到回复时先等待。没有新内容时，手动同步也不会重算历史。偏好提炼和翻译按各自的触发条件运行。
 
+### 桌面侧边栏交互与深浅主题
+
+从话题「下一步」点 `＋` 加入优先待办，勾选完成时原话题同步更新；在「记忆」页查看个人/项目偏好，在「会话」页按关键词检索可直接定位原对话。
+
+<p align="center">
+  <img src="docs/demo-sidebar.gif" width="444" alt="在照片库项目中勾选混合检索任务，再切换到记忆和会话页搜索记录" />
+</p>
+
 <details>
-<summary>展开查看主线浮窗、个人偏好与 9 秒操作演示</summary>
+<summary>展开查看深浅色毛玻璃浮窗实机对比</summary>
 
 <img src="docs/ui-showcase.png" width="100%" alt="左侧浅色浮窗列出照片库的搜索进展和待办，右侧深色浮窗按用途列出不同助手记录的个人偏好" />
-
-从话题「下一步」点 `＋` 加入优先待办，勾选完成时原话题同步更新；在「会话」页按关键词检索可直接定位原对话。
-
-<p align="center"><img src="docs/demo-sidebar.gif" width="444" alt="在照片库项目中勾选混合检索任务，再切换到记忆和会话页搜索记录" /></p>
 
 </details>
 
@@ -79,9 +87,9 @@ cd WhatHaveIDone
 .\release\WhatHaveIDone.exe
 ```
 
-### 已有便携包
+### 下载便携包（推荐）
 
-完整解压到固定位置，保留所有配套文件。
+前往 [GitHub Releases](https://github.com/lyu-yx/WhatHaveIDone/releases/latest) 下载 `WhatHaveIDone-Windows-latest.zip`，完整解压到固定位置，保留所有配套文件。
 
 1. 确保 Windows 已安装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)。
 2. 运行 `WhatHaveIDone.exe`。按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> 唤出或收起浮窗，拖动标题栏到屏幕左右边缘即可停靠。
@@ -145,9 +153,18 @@ OPENAI_MODEL=qwen2.5:7b
    ```
    默认接入 **Codex**、**Claude Code** 和 **Antigravity**（Codex 需在 `/hooks` 中审核信任）；**Gemini CLI** 与 **Cursor** 可单独启用。详见[安装、验证和停用步骤](docs/automatic-memory.md)。
 3. **更多 MCP 客户端** — 通过 `scripts/Install-MemoryClients.ps1` 扩展支持 **VS Code Copilot**、**Windsurf** 与 **OpenCode**。
-4. **查看回执与设备同步** — 打开「设置 → 记忆与同步」，或直接运行 `release\WhidMemoryHub.exe`，查看各客户端最近检查与实际交付时间，也可通过私有同步目录在多台设备间交换待核对偏好。
+4. **查看回执与设备同步** — 打开「设置 → 记忆与同步」，或直接运行 `release\WhidMemoryHub.exe`，查看各客户端最近检查与实际交付时间，审批外部/跨设备偏好建议，也可通过私有同步目录在多台设备间交换待核对偏好。
+
+<p align="center">
+  <img src="docs/demo-hub.gif" width="88%" alt="记忆与同步管理面板演示：查看状态回执、人工审批待核对偏好与配置跨设备同步" />
+</p>
+
+<details>
+<summary>展开查看实机客户端活动表截图</summary>
 
 <img src="docs/memory-hub.png" width="100%" alt="客户端活动表示例，列出每个助手的同步状态、检查时间、上次同步和指纹" />
+
+</details>
 
 ### 客户端自动发现与路径配置
 
