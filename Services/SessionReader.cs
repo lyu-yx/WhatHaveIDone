@@ -1041,8 +1041,21 @@ internal static class SessionReader
 
     private static string InferWorkspaceDirectoryFromText(IReadOnlyList<SessionMessage> messages)
     {
-        foreach (var msg in messages.Take(4))
+        foreach (var msg in messages.Take(8))
         {
+            foreach (Match match in Regex.Matches(msg.Text, @"file:///([A-Za-z]:/[^\s""'<>()\[\]]+)", RegexOptions.IgnoreCase))
+            {
+                var raw = Uri.UnescapeDataString(match.Groups[1].Value).Replace('/', '\\')
+                    .TrimEnd('\\', ' ', '.', ',', '，', '。', ':', ';');
+                var hashIdx = raw.IndexOf('#');
+                if (hashIdx > 0) raw = raw[..hashIdx];
+                if (raw.Contains("\\.gemini\\", StringComparison.OrdinalIgnoreCase)
+                    || raw.Contains("\\AppData\\", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (Directory.Exists(raw)) return raw;
+                var parent = Path.GetDirectoryName(raw);
+                if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent)) return parent;
+            }
             var matches = Regex.Matches(msg.Text, @"[A-Za-z]:\\(?:[^\\/:*?""<>|\r\n\t，。；：！？,;:!?\s]+(?: [A-Za-z0-9._\-]+)*\\?)+");
             foreach (Match match in matches)
             {

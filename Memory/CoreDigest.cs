@@ -14,7 +14,7 @@ internal static class CoreDigest
     private static readonly Regex Preamble=new(@"^(?:好的[，。！ ]*|我(?:已经|已|会|先|刚刚|可以|查了|检查了|重新看了|来|又|看了)|让我|下面|首先|接下来|收到|没问题|给你|根据你的|你说得|你觉得|如果你|需要我|明白|当然可以|感谢|建议你再|现在我|可以的|稍等|一[、.])");
     private static readonly Regex HollowConclusion=new(@"^(?:(?:分[两三多几]层看|分情况看|主要分为|看[两三]个层面|原因很明确|原因如下|具体如下|如下所述|核心原因如下)[，,：:\s]*){1,3}$|^(?:之前我只|我之前只|确实存在|确实是|是的[，,]|没错[，,]|我按你的)|复述一遍|有没有理解偏差");
     private static readonly Regex DanglingTitle=new(@"^(?:它|这[个里种样]|上述|上面|刚才|目前所有|Codex\s*我)");
-    private static readonly Regex Signal=new(@"建议|原因|导致|优先|更适合|足够|就够|不需要|尚未|不能|无法|没有|已完成|已解决|已通过|已修复|不建议|决定|取消|保留|改为|更换|失败|未通过|不支持|已生成|已更新|成功|已保存|上限|区别|更高|更低|[\d.]+%|已验证|已找到|取决于|相比|采用|结论|适用于|位列|全球第一|排名|已改|已发布|恢复|修复了|可以用|仅支持|只需要|即可|必须|应当|应优先|风险|限制|由.+引起|requires|failed|resolved|completed|fixed|recommend",RegexOptions.IgnoreCase);
+    private static readonly Regex Signal=new(@"建议|原因|导致|优先|更适合|足够|就够|不需要|尚未|不能|无法|没有|已完成|已解决|已通过|已修复|不建议|决定|取消|保留|改为|更换|失败|未通过|不支持|已生成|已更新|成功|已保存|上限|区别|更高|更低|[\d.]+%|已验证|已找到|取决于|相比|采用|结论|适用于|位列|全球第一|排名|已改|已发布|恢复|修复了|可以用|仅支持|只需要|即可|必须|应当|应优先|风险|限制|由.+引起|跑通|生效|修改完毕|修好|重启|部署|已推送|重构|补齐|push|commit|requires|failed|resolved|completed|fixed|recommend",RegexOptions.IgnoreCase);
     private static readonly Regex Noise=new(@"^\s*(?:继续|好[的吧]?|行|明白|没问题|对|开始|执行|是的|同意|确认|可以|试试|再试一次|重试|收到|谢谢|ok|yes|go on|continue|done|[0-9a-z])[\s。!！.]*$",RegexOptions.IgnoreCase);
     private static readonly Regex Technical=new(@"^\s*(?:\{|<|#\s*(?:Files|AGENTS|Instructions)|\[(?:image|tool)|(?:System|User|Developer)[:：]|(?:using|import|return|const|function|var)\s|(?i:PS [A-Z]:)|/[\w-]+/|[A-Za-z]:[\\/])");
     private static readonly Regex Prefix=new(@"^(?:(?:麻烦|请|你|能不能|能否|可否|帮我|给我|帮忙|能帮我|我想知道|我需要|我希望|能|可以|顺便|现在|一下|看一下|查一下|分析一下|看下|对比一下|整理一下|找一下|查一查|调研一下|找找|看看|解释一下|把|将|请问|想问一下)\s*){1,8}");
@@ -45,7 +45,7 @@ internal static class CoreDigest
             if(part.Contains('？')||part.Contains('?')||part.Contains('…')||part.Contains('|')||Technical.IsMatch(part))continue;
             string s=Clean(part);
             s=Regex.Replace(s,@"^(?:我的判断是|我的建议是|我的结论是|结论|建议如下|简而言之|简单来说|核心结论|一句话|实际结果|结果|答案|简短回答|当前判断|总结|核心问题|重点|主要原因|原因|最终结果|根据现有信息|从截图来看|截图中|图中显示)[，：: ]+","");
-            if(s.Length<5||s.Length>95||Preamble.IsMatch(s)||HollowConclusion.IsMatch(s)||s.Contains("[本地路径]")||s.Contains('[')||s.Contains(']'))continue;
+            if(s.Length<5||s.Length>155||Preamble.IsMatch(s)||HollowConclusion.IsMatch(s)||s.Contains("[本地路径]")||s.Contains('[')||s.Contains(']'))continue;
             yield return s;
         }
     }
@@ -86,12 +86,12 @@ internal static class CoreDigest
             answer=sentences.FirstOrDefault(s=>Regex.IsMatch(s,"保存失败|无法保存|未能保存|校验失败|尚未保存"));
             return answer==null?null:new(title,answer,"","待核实");
         }
-        if(answer==null || answer.Length>78 || answer==title)return null;
+        if(answer==null || answer.Length>140 || answer==title)return null;
         if(x.State=="待核实保存"&&!Regex.IsMatch(answer,"失败|无法|未能|没有|未保存"))return null;
         if(x.State=="待核实" && !Regex.IsMatch(answer,"失败|无法|未能|尚未|(?<!有)没有|(?<!有)没|暂时"))return null;
         var why=sentences.SkipWhile(s=>s!=answer).Skip(1).FirstOrDefault(s=>s.Length<=58 &&
             Regex.IsMatch(s,@"^(因为|原因|由于|依据|目前仍|前提|但|限制|只有|尤其|尚未|仍需|仅当|如果|只有在|不过|风险|这意味着)") && !s.Contains("如果你"));
-        return new(title,answer,why??"",x.Intent=="问答研究"?"问答结论":x.State.Contains("核实")?"待核实":"执行结果");
+        return new(title,Short(answer,110),why??"",x.Intent=="问答研究"?"问答结论":x.State.Contains("核实")?"待核实":"执行结果");
     }
 
     // A report is useful even if the prompt was just “continue”. Preserve uncertainty.
@@ -103,7 +103,7 @@ internal static class CoreDigest
             @"^(?:总结|结果|完成情况|交接|工作摘要|summary|result|handoff)\s*[:：]\s*(.+)$",
             RegexOptions.IgnoreCase);
         if (!match.Success && !Regex.IsMatch(text,
-            @"^(已完成|已修复|已更新|已提交|已实现|已整理|已生成|已验证|已通过|已推送|未完成|尚未|失败|阻塞|implemented\b|fixed\b|completed\b|blocked\b)",
+            @"^(已经?(?:完成|修复|修改|更新|提交|实现|整理|生成|验证|通过|推送|部署|发布|重构|补充|全部|彻底)|全链路|完整计划已|未完成|尚未|失败|阻塞|implemented\b|fixed\b|completed\b|blocked\b)",
             RegexOptions.IgnoreCase)) return null;
 
         var body = match.Success ? match.Groups[1].Value : text;
