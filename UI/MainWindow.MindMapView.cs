@@ -45,7 +45,7 @@ public partial class MainWindow
             Content = "+ 新导图",
             Style = (Style)FindResource("SubtlePillButtonStyle"),
             Padding = new Thickness(8, 3.5, 8, 3.5),
-            FontSize = 11,
+            FontSize = 12,
             Margin = new Thickness(0, 0, 5, 4)
         };
         newSheetBtn.Click += (_, _) =>
@@ -79,7 +79,7 @@ public partial class MainWindow
                 Content = "删除当前导图",
                 Style = (Style)FindResource("SubtlePillButtonStyle"),
                 Padding = new Thickness(8, 3.5, 8, 3.5),
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = ThemeManager.GetBrush("TextMutedBrush"),
                 Margin = new Thickness(0, 0, 0, 4)
             };

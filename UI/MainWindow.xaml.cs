@@ -274,7 +274,6 @@ public partial class MainWindow : Window
         _isLoaded = true;
         UpdatePinButtonVisual();
         UpdateDockVisuals();
-        if (SettingsDrawer.Visibility == Visibility.Visible) Motion.Reveal(SettingsDrawer);
         UpdateCollapsedStyleButtons();
         UpdateApiStatusVisual();
         UpdateTaskbarVisibility();
@@ -497,33 +496,24 @@ public partial class MainWindow : Window
     private void UpdateAgentChips()
     {
         var connected = _agentStatuses.Count(a => a.IsDetected);
-        var topicNote = _memory.Topics.Count > 0 ? $"{_memory.Topics.Count} 个话题" : $"已连接 {connected}/3";
+        var topicNote = _memory.Topics.Count > 0 ? $"{_memory.Topics.Count} 个话题" : $"已识别 {connected}/3";
         HeaderSubtitle.Text = $"{topicNote}   ·   {_sessions.Count} 个会话";
 
-        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Claude Code"), ClaudeDot, ClaudeHalo, ClaudeChipText, ClaudeChip, "Claude");
-        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Codex"), CodexDot, CodexHalo, CodexChipText, CodexChip, "Codex");
-        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Antigravity"), AntigravityDot, AntigravityHalo, AntigravityChipText, AntigravityChip, "Antigravity");
+        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Claude Code"), ClaudeChipText, ClaudeChip, "Claude");
+        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Codex"), CodexChipText, CodexChip, "Codex");
+        ApplyChip(_agentStatuses.FirstOrDefault(a => a.Name == "Antigravity"), AntigravityChipText, AntigravityChip, "Antigravity");
     }
 
-    private void ApplyChip(AgentConnectionStatus? st, Ellipse dot, Ellipse halo, TextBlock label, Button btn, string shortName)
+    private void ApplyChip(AgentConnectionStatus? st, TextBlock label, Button btn, string shortName)
     {
         if (st is null) return;
         var cageCount = shortName == "Claude" ? _sessions.Count(s => s.Source == "Claude · Cage") : 0;
-        label.Text = !st.IsDetected
-            ? $"{shortName} · —"
-            : cageCount > 0
-                ? $"Claude · {st.TotalSessions - cageCount}+{cageCount} Cage"
-                : $"{shortName} · {st.TotalSessions}";
-
-        var brush = !st.IsEnabled
-            ? (Brush)FindResource("StatusOffBrush")
-            : st.IsDetected
-                ? (st.TotalSessions > 0 ? (Brush)FindResource("StatusOkBrush") : (Brush)FindResource("StatusWarnBrush"))
-                : (Brush)FindResource("StatusOffBrush");
-        dot.Fill = brush;
-        halo.Fill = brush;
-        btn.Opacity = st.IsEnabled ? 1.0 : 0.52;
-        btn.ToolTip = $"{st.Name}\n{st.Detail}\n近24小时活跃：{st.Recent24hSessions}\n路径：{st.DiscoveredPath}";
+        string state = !st.IsEnabled ? "停用" : !st.IsDetected ? "—" : FormatCompactNumber(st.TotalSessions);
+        label.Text = $"{shortName}  {state}";
+        label.Foreground = Ink(st.IsDetected && st.IsEnabled ? "TextPrimary" : "TextMuted");
+        string detail = cageCount > 0 ? $"（含 {cageCount} 个 Cage 会话）" : "";
+        btn.Opacity = st.IsEnabled ? 1.0 : .78;
+        btn.ToolTip = $"{st.Name} · {st.TotalSessions} 个会话{detail}\n{st.Detail}\n近24小时活跃：{st.Recent24hSessions}\n路径：{st.DiscoveredPath}";
     }
 
     // ==================== VIEW RENDERING ====================

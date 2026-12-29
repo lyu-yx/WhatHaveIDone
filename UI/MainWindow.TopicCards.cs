@@ -39,6 +39,20 @@ public partial class MainWindow
         b.Click+=(_,_)=>action();
         return b;
     }
+    private void SetActionIcon(Button button, string path, string description)
+    {
+        button.Content = new WpfPath
+        {
+            Data = Geometry.Parse(path), Stroke = Ink("TextSecondary"), StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round, Width = 15, Height = 15, Stretch = Stretch.Uniform
+        };
+        button.Background = Brushes.Transparent;
+        button.ToolTip = description;
+        button.Padding = new Thickness(6);
+        System.Windows.Automation.AutomationProperties.SetName(button, description);
+    }
+
     private void UpdateTodoBoard()
     {
         PriorityBoard.Update(_memory);
@@ -118,9 +132,7 @@ public partial class MainWindow
             {
                 var line=new DockPanel();
                 var remove=TodoButton("移出",()=>{PriorityBoard.Remove(_memory,link);UpdateTodoBoard();});
-                remove.Background = Brushes.Transparent;
-                remove.Foreground = Ink("TextMuted");
-                remove.ToolTip="仅移出优先待办，原话题不变，可从历史恢复";
+                SetActionIcon(remove, "M3,8 H13 M8,1 A7,7 0 1,1 7.99,1 Z", "移出优先待办，可从历史恢复");
                 DockPanel.SetDock(remove,Dock.Right);
                 line.Children.Add(remove);
                 if(pending.Count(p=>PriorityBoard.Category(_memory,p)==group.Key)>1)
@@ -148,8 +160,8 @@ public partial class MainWindow
                         }
                         finally{_isModalDialogOpen=false;}
                     });
-                    merge.Background = Brushes.Transparent;
-                    merge.Foreground = Ink("TextMuted");
+                    if (_mergeFirst == null)
+                        SetActionIcon(merge, "M2,14 V11 Q2,8 5,8 H11 Q14,8 14,11 V14 M8,8 V1 M4,5 L8,1 12,5", "与另一条同类待办合并");
                     merge.IsEnabled=_mergeFirst==null||(_mergeFirst!=link&&PriorityBoard.Category(_memory,_mergeFirst)==group.Key);
                     DockPanel.SetDock(merge,Dock.Right);
                     line.Children.Add(merge);
@@ -570,7 +582,7 @@ public partial class MainWindow
         stack.Children.Add(header);
 
         // Row 2: Clickable Category Pill + Time + Clickable Agent Tags + Clickable Session Count
-        var metaRow = new WrapPanel { Margin = new Thickness(0, 0, 0, string.IsNullOrWhiteSpace(topic.ContextSummary) && isFolded ? 0 : 8) };
+        var metaRow = new WrapPanel { Margin = new Thickness(0, 0, 0, isFolded ? 2 : 5) };
 
         var catPill = new Border
         {
@@ -616,7 +628,8 @@ public partial class MainWindow
 
         metaRow.Children.Add(new TextBlock
         {
-            Text = $"{FormatRelativeTime(topic.LastActivity)} · {topic.LastActivity.LocalDateTime:MM-dd HH:mm}",
+            Text = FormatRelativeTime(topic.LastActivity),
+            ToolTip = topic.LastActivity.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
             FontSize = 11.5,
             Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
@@ -632,6 +645,7 @@ public partial class MainWindow
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var sources = new WrapPanel { Margin = new Thickness(0, 0, 0, 7) };
         foreach (var src in effectiveSources)
         {
             var capturedSrc = src;
@@ -642,7 +656,7 @@ public partial class MainWindow
                 FooterStatusText.Text = AgentLauncher.JumpToTopic(topic, _sessions, preferredSource: capturedSrc);
                 e.Handled = true;
             };
-            metaRow.Children.Add(tag);
+            sources.Children.Add(tag);
         }
 
         if (topic.SessionCount > 0)
@@ -674,9 +688,11 @@ public partial class MainWindow
                 }
                 e.Handled = true;
             };
+            sessLink.Margin = new Thickness(9, 0, 0, 2);
             metaRow.Children.Add(sessLink);
         }
         stack.Children.Add(metaRow);
+        if (sources.Children.Count > 0) stack.Children.Add(sources);
 
         // Row 3: Context Summary Lead
         if (!string.IsNullOrWhiteSpace(topic.ContextSummary))
@@ -691,7 +707,7 @@ public partial class MainWindow
             leadBorder.Child = new TextBlock
             {
                 Text = topic.ContextSummary,
-                FontSize = 12.2,
+                FontSize = 13,
                 LineHeight = 19,
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap
@@ -750,7 +766,7 @@ public partial class MainWindow
                 var goalStack = new StackPanel();
                 goalStack.Children.Add(new TextBlock
                 {
-                    Text = "下一步目标",
+                    Text = "下一步",
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = (Brush)FindResource("AccentBrush"),
@@ -775,9 +791,8 @@ public partial class MainWindow
                     var goalLine=new DockPanel();
                     var selected=_memory.PriorityLinks.Any(p=>p.UserSelected&&!p.IsCompleted&&p.TopicId==topic.TopicId&&p.BoundGoalText==capturedGoal);
                     var pin=TodoButton(selected?"移出":"＋",()=>TogglePriority(topic,capturedGoal));
-                    pin.Background = Brushes.Transparent;
-                    pin.Foreground = Ink("TextMuted");
-                    pin.ToolTip=selected?"从优先待办移出":"加入优先待办";
+                    SetActionIcon(pin, selected ? "M3,8 H13 M8,1 A7,7 0 1,1 7.99,1 Z" : "M2,8 H14 M8,2 V14",
+                        selected ? "从优先待办移出" : "加入优先待办");
                     DockPanel.SetDock(pin,Dock.Right);
                     goalLine.Children.Add(pin);
                     goalLine.Children.Add(row);
@@ -899,10 +914,6 @@ public partial class MainWindow
         return freshRow;
     }
 
-    /// <summary>
-    /// Interactive squircle checkbox row supporting tactile spring-pop + strikethrough sweep + smooth vertical flight
-    /// both when checking a Todo (-> Completed) and when unchecking a Completed item (-> return to Todo).
-    /// </summary>
     private Border MakeInteractiveCheckRow(
         string text,
         bool isChecked,
@@ -920,6 +931,10 @@ public partial class MainWindow
             ToolTip = tooltip
         };
 
+        rowShell.Focusable = true;
+        rowShell.GotKeyboardFocus += (_, _) => rowShell.Background = Ink("AccentSoft");
+        rowShell.LostKeyboardFocus += (_, _) => rowShell.Background = Brushes.Transparent;
+        System.Windows.Automation.AutomationProperties.SetName(rowShell, $"{tooltip} · {text}");
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -954,7 +969,7 @@ public partial class MainWindow
         Grid.SetColumn(checkBoxBorder, 0);
         grid.Children.Add(checkBoxBorder);
 
-        var textLayer = new Grid();
+        var textLayer = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
         var body = new TextBlock
         {
             Text = text,
@@ -1009,17 +1024,23 @@ public partial class MainWindow
         rowShell.MouseLeave += (_, _) =>
         {
             if (isAnimating) return;
-            rowShell.Background = Brushes.Transparent;
+            rowShell.Background = rowShell.IsKeyboardFocused ? Ink("AccentSoft") : Brushes.Transparent;
             checkBoxBorder.BorderBrush = (Brush)FindResource(isChecked ? "StatusOkBrush" : "GoalBoxBorderBrush");
             checkGlyph.Foreground = (Brush)FindResource(isChecked ? "StatusOkBrush" : "AccentBrush");
             checkGlyph.Opacity = isChecked ? 1.0 : 0.0;
         };
 
-        rowShell.MouseLeftButtonUp += (_, e) =>
+        rowShell.MouseLeftButtonUp += (_, e) => { e.Handled = true; Toggle(); };
+        rowShell.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Space or Key.Enter)) return;
+            e.Handled = true;
+            if (!e.IsRepeat) Toggle();
+        };
+        void Toggle()
         {
             if (isAnimating) return;
             isAnimating = true;
-            e.Handled = true;
             onToggle();
             if (!Motion.Enabled) return;
 
@@ -1039,7 +1060,7 @@ public partial class MainWindow
             boxScale.BeginAnimation(ScaleTransform.ScaleXProperty, settle);
             boxScale.BeginAnimation(ScaleTransform.ScaleYProperty, settle);
             rowShell.BeginAnimation(OpacityProperty, new DoubleAnimation(1, .45, TimeSpan.FromMilliseconds(Motion.ToggleMs)));
-        };
+        }
 
         return rowShell;
     }

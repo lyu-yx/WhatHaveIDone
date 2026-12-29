@@ -1,10 +1,22 @@
+# .NET and WPF build output
 bin/
 obj/
 publish/
 release*/
 .buildhome/
 .nuget/
+*_wpftmp.csproj
+TestResults/
+
+# Local packages, diagnostics and editor state
 *.zip
+*.log
+.vs/
 *.user
 *.suo
+__pycache__/
+
+# Local credentials
 .env
+.env.*
+!.env.example

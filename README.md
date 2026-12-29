@@ -1,129 +1,89 @@
 <div align="center">
 
-<img src="docs/icon.png" alt="WhatHaveIDone Logo" width="88" height="88" />
+<img src="docs/icon.png" width="72" height="72" alt="" />
 
 # WhatHaveIDone
 
-**跨 Coding Agent 的统一记忆中枢与桌面悬浮工作台**
+**换个编程助手，接着上次的工作。**
 
-[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
-[![.NET](https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
-[![Zero Deps](https://img.shields.io/badge/NuGet%20Deps-0-15803D?style=flat-square)](#)
+在 Windows 桌面查看 Claude Code、Codex 和 Antigravity 的项目进展，<br/>
+勾选下一步，把偏好带到新的会话。
 
-把分散在 **Claude Code**、**Codex**、**Antigravity** 等工具里的记忆收归统一平台，<br/>
-让你**自主管理**偏好、主线与待办，并在所有 AI 工具之间**自动同步**。
+[快速开始](#快速开始)　·　[操作演示](#操作演示)　·　[接入客户端](#接入客户端)　·　[开发与测试](#开发与测试)
 
-[为什么做这个](#为什么做这个) · [核心机制](#核心机制) · [使用演示](#使用演示) · [实机界面](#实机界面) · [快速开始](#快速开始)
+<img src="docs/ui-showcase.png" width="100%" alt="左侧浅色浮窗列出照片库的搜索进展和待办，右侧深色浮窗按用途列出不同助手记录的个人偏好" />
 
-<br/>
-
-<img src="docs/why-whid.png" alt="当所有 AI 工具共享同一份记忆" width="100%" />
+<sub>主线与个人偏好 · 使用示例数据渲染的 WPF 界面</sub>
 
 </div>
-
----
-
-## 为什么做这个？
-
-如今每个 AI 编程工具的记忆都锁在各自内部、互不相通。你在 Claude Code 定下的偏好、在 Antigravity 敲定的接口、在 Codex 推进的项目进度，换一个工具就全部清零。
-
-**WhatHaveIDone 用一个开源桌面平台打通各端记忆**：统一收集并沉淀长期主线与工作偏好，提供可视化界面让你随时编辑、锁定与审批，并自动增量同步回所有 Agent。
-
----
-
-## 核心机制
-
-记忆核心只保留清晰的两部分：**个人偏好**（跨项目全局共享）与 **项目偏好**（按目录精准隔离，绝不串项目）；对话前本地校验指纹，无变化跳过、有变化仅同步增量。
-
-<div align="center">
-  <img src="docs/memory-architecture.png" alt="自动汇聚 · 两类记忆 · 变更才同步" width="100%" />
-</div>
-
----
-
-## 使用演示
-
-### 1. 贴边毛玻璃浮窗 · 待办联动与双轨记忆
-鼠标贴边或按 `Ctrl + Alt + D` 随叫随到；勾选首页「优先待办」与下方话题卡片实时联动，一键切换管理「个人偏好 / 项目偏好」。
-
-<div align="center">
-  <img src="docs/demo-sidebar.gif" alt="桌面贴边悬浮窗交互演示" width="90%" />
-</div>
-
-### 2. 跨 Agent 无缝接力 · 偏好与项目进度自动同步
-在 Claude Code 聊完的习惯与方案自动沉淀，切到 Codex 或 Antigravity 新对话直接命中记忆，完成后还可反向勾选待办。
-
-<div align="center">
-  <img src="docs/demo-sync.gif" alt="跨 Agent 记忆同步接力演示" width="90%" />
-</div>
-
-### 3. 记忆与同步管理面板 · 状态回执与人工审批
-实时查看各端同步状态胶囊；同名冲突、跨设备与外部偏好建议统一进入「待核对」，由你确认后才生效。
-
-<div align="center">
-  <img src="docs/demo-hub.gif" alt="记忆与同步面板审批演示" width="90%" />
-</div>
-
----
-
-## 实机界面
-
-<div align="center">
-  <img src="docs/ui-showcase.png" alt="WhatHaveIDone 深浅毛玻璃悬浮窗实机展示" width="100%" />
-</div>
-
-<br/>
-
-<div align="center">
-  <img src="docs/memory-hub.png" alt="记忆与同步面板实机截图" width="84%" />
-</div>
-
----
 
 ## 快速开始
 
-### 1. 运行程序
-- **便携版**：解压后配置 `GEMINI_API_KEY`（用户环境变量或同目录 `.env`），双击 `WhatHaveIDone.exe` 即可自动发现本机 Agent。
-- **源码编译**（需要 [.NET 10 SDK](https://dotnet.microsoft.com/download)，零第三方 NuGet 依赖）：
-  ```powershell
-  git clone https://github.com/lyu-yx/WhatHaveIDone.git
-  cd WhatHaveIDone
-  .\build.ps1
-  ```
+在 Windows 上安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)，用 PowerShell 运行以下命令。
 
-### 2. 接入你的 AI 工具
-- **Claude Code / Codex / Antigravity**：浮窗右上角「设置」→ 点击 **「一键接入 MCP」**。
-- **开启对话前自动增量同步**（可选）：运行 `pwsh -File ./scripts/Install-MemoryHooks.ps1`。
-- **管理同步与跨设备交换**：在设置中打开 **「记忆与同步」** 面板（或直接运行 `WhidMemoryHub.exe`）。
+```powershell
+git clone https://github.com/lyu-yx/WhatHaveIDone.git
+cd WhatHaveIDone
+.\build.ps1
+.\release\WhatHaveIDone.exe
+```
 
-> 详细说明：[记忆与同步面板](docs/memory-hub.md) · [跨客户端架构](docs/memory-architecture.md) · [自动同步配置与停用](docs/automatic-memory.md)
+已有便携包时，保留解压后的目录结构，安装 **.NET 10 Desktop Runtime** 后运行 `WhatHaveIDone.exe`。按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> 唤出或收起浮窗。拖动标题栏到屏幕边缘即可停靠。
 
----
+**先试试会话搜索。** 打开「会话」，输入项目名或一句对话里的关键词。找到记录后，点击卡片尝试回到原来的编程助手。浏览本地记录、手动添加待办和运行离线测试都不需要 API Key。
+
+**需要自动整理时**，设置用户环境变量 `GEMINI_API_KEY`，或在 `%LOCALAPPDATA%\WhatHaveIDone\.env` 中写入 `GEMINI_API_KEY=你的密钥`，重新启动程序。生成摘要、整理主线等功能会将所需片段发送给 Gemini，并消耗模型配额。可在「设置」中关闭后台同步，或打开「手动同步前显示发送摘要预览」。
+
+## 操作演示
+
+假设你用 Claude Code 为照片库建好索引，接下来想用 Codex 验证中英文混合搜索。
+
+| 在哪里 | 可以做什么 |
+| --- | --- |
+| **主线** | 从话题的「下一步」点 ＋ 加入优先待办。完成后勾选一次，原话题也会更新。 |
+| **记忆** | 把“技术说明先给示例”保存在个人偏好中。把“使用 SQLite 建索引”留在照片库项目里。 |
+| **导图** | 展开项目和任务分支，滚轮缩放，拖动画布。也可以新建一张独立导图。 |
+| **会话** | 按来源或关键词查找建索引时的对话，回看当时的取舍。 |
 
 <details>
-<summary><b>更多信息：快捷键、扩展客户端、目录结构与离线测试</b></summary>
+<summary><b>观看 9 秒演示</b>　勾选待办、查看偏好、搜索会话</summary>
 
-- **快捷键**：`Ctrl + Alt + D` 全局唤出/收起；拖动标题栏至屏幕边缘自动磁吸隐藏；点击卡片「↗ 跳转」直达原 Agent 窗口。
-- **扩展支持**：支持 `./scripts/Install-MemoryHooks.ps1 -Clients gemini,cursor` 与 `./scripts/Install-MemoryClients.ps1 -Client copilot|windsurf|opencode -Mode Install`，以及本机虚拟机和私人同步目录跨电脑交换。
-- **模型与数据**：默认调用链 `gemini-4-hydrogen` → `gemini-4-neon` → `gemini-3.5-flash-lite`（遇限流自动降级）；数据保存在 `%LOCALAPPDATA%\WhatHaveIDone\` 并自动保留 `.bak` 备份。
-- **离线回归测试**（397 项，无需 API Key）：
-  ```powershell
-  dotnet run --project tests/Regression.csproj -c Release
-  ```
-- **项目目录**：
-  ```text
-  WhatHaveIDone/
-  ├── UI/          # 主悬浮窗、记忆与同步面板、方向工作台、主题与样式
-  ├── Core/        # 长期主线演进引擎、数据模型、导图引擎与原子持久化
-  ├── Services/    # 多 Agent 会话扫描、窗口跳转、Gemini 客户端与虚拟机同步
-  ├── Memory/      # 记忆库、Focus 快照、增量分发、偏好服务与客户端回执
-  ├── Mcp/         # 本地 stdio MCP 服务、断线自愈桥接与多端适配器
-  ├── Directions/  # 项目分组、工作区隔离与方向同步
-  ├── Dreaming/    # 跨 Agent 偏好提炼与变更校验
-  ├── Sync/        # 跨设备私人目录交换与预算控制
-  ├── scripts/     # 多端同步与客户端一键接入脚本
-  ├── docs/        # README 视觉图、演示 GIF 与架构文档
-  └── tests/       # 397 项离线回归测试与传输协议验证
-  ```
+<p align="center">
+  <img src="docs/demo-sidebar.gif" width="444" alt="在照片库项目中勾选混合检索任务，再切换到记忆和会话页搜索记录" />
+</p>
 
 </details>
+
+## 接入客户端
+
+1. 在浮窗右上角打开「设置」，点「一键接入 MCP」。这会写入 Claude Code、Codex 和 Antigravity 的客户端配置。按客户端提示重载或重启服务。
+2. 如果希望每轮对话自动检查记忆，在仓库根目录用 PowerShell 7 运行 `pwsh -NoProfile -File ./scripts/Install-MemoryHooks.ps1`。Codex 还需要在 `/hooks` 中审核。详见[安装、验证和停用步骤](docs/automatic-memory.md)。
+3. 打开「设置 → 记忆与同步」，或运行 `release\WhidMemoryHub.exe`。查看最近一次检查和实际交付的时间。回执表明程序已输出内容，客户端对内容的使用情况需要在会话中确认。
+
+<img src="docs/memory-hub.png" width="100%" alt="客户端活动表示例，列出每个助手的同步状态、检查时间、上次同步和指纹" />
+
+个人偏好可以跨项目使用。项目偏好按工作目录匹配，找不到唯一项目时不提供项目正文。自动读取首次提供快照，后续只交付变化项。跨设备共享需要手动选择私人同步目录，收到的建议在「待核对」中确认后生效。
+
+[更多客户端和设备同步](docs/memory-hub.md) · [记忆架构与验证范围](docs/memory-architecture.md) · [跨助手接力示意](docs/demo-sync.gif)
+
+## 开发与测试
+
+应用使用 WPF 和 .NET 10，无第三方 NuGet 运行时依赖。在仓库根目录执行以下命令。
+
+```powershell
+# 离线回归，包括主题、窄窗布局、图标与待办联动
+dotnet run --project tests/Regression.csproj -c Release
+
+# 使用虚构记录渲染产品截图，输出到忽略目录
+dotnet run --project tests/Regression.csproj -c Release -- --showcase ./release-preview
+```
+
+| 目录 | 负责的部分 |
+| --- | --- |
+| [UI](UI/) · [Assets](Assets/) | 浮窗、方向工作台、同步面板、主题、动效与图标 |
+| [Core](Core/) · [Services](Services/) | 话题、导图、数据模型、会话扫描、跳转与模型调用 |
+| [Memory](Memory/) · [Mcp](Mcp/) · [Sync](Sync/) | 本地记忆库、增量读取、客户端适配与设备交换 |
+| [Directions](Directions/) · [Dreaming](Dreaming/) · [Evidence](Evidence/) · [Context](Context/) | 项目归属、偏好提炼、证据索引与上下文 |
+| [scripts](scripts/) · [tests](tests/) · [docs](docs/) | 接入脚本、回归测试与使用说明 |
+
+客户端图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，仅用于标识兼容工具。品牌归各自权利人所有。见[素材来源与许可](Assets/Clients/NOTICE.txt)。

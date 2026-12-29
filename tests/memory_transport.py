@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-exe = Path(__file__).resolve().parents[1] / "release-memory-adapters" / "WhatHaveIDone.exe"
+exe = Path(__file__).resolve().parents[1] / "release" / "WhatHaveIDone.exe"
 
 
 def invoke(data, *args):

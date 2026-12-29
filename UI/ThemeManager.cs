@@ -11,6 +11,7 @@ internal static class ThemeManager
 
     public static void Apply(ResourceDictionary resources, bool dark, double glassOpacity, bool ultraDarkBackdrop = false)
     {
+        ClientIcon.ApplyTheme(resources, dark);
         IsDark = dark;
         IsUltraDark = dark && ultraDarkBackdrop;
         var alpha = Math.Clamp(glassOpacity + (IsUltraDark ? .05 : 0), .10, 1);
@@ -37,11 +38,9 @@ internal static class ThemeManager
         SetGradient(resources, "FocusCardBgBrush", new Point(0, 0), new Point(1, .5),
             (0, Tone(0xE7EEFF, 0x253458, paper)), (1, Tone(0xF0F4FF, 0x262B46, paper)));
         Paint("FocusCardBorder", 0xD0DCFA, 0x394B75);
-        Paint("DoneBoxBg", 0xECF9F5, 0x203732, paper);
         Paint("DoneBoxBorder", 0xCCE9DD, 0x36574F);
         Paint("DoneBadgeBg", 0xD6F3E7, 0x214A43);
-        Paint("GoalBoxBg", 0xF2F5FC, 0x292E3D, paper);
-        Paint("GoalBoxBorder", 0x93A5C6, 0x7F91B3);
+        Paint("GoalBoxBorder", 0x7586A6, 0x7F91B3);
         Paint("GoalBadgeBg", 0xE0E9FF, 0x344267);
         Paint("SurfaceSubtle", 0x304A81, 0xC1D3FF, dark ? (byte)17 : (byte)13);
         Paint("SurfaceHover", 0x395EA1, 0xB1C4F7, dark ? (byte)38 : (byte)25);
@@ -55,19 +54,13 @@ internal static class ThemeManager
         Paint("ActionHover", 0x244AC0, 0x3357C6);
         SetBrush(resources, "ActionTextBrush", Colors.White);
         Paint("StatusOk", 0x087557, 0x6CD7B5);
+        Paint("DangerSoft", 0xFFF1F2, 0x482634);
+        Paint("Danger", 0xAC2449, 0xFFB2C3);
         Paint("StatusWarn", 0x995708, 0xF5C47D);
         Paint("StatusOff", 0x6B7992, 0x9AA5BA);
 
         if (dark)
         {
-            // Muted Agent Tags (low-saturation luxury palette)
-            SetBrush(resources, "ClaudeTagBgBrush", Color.FromArgb(38, 212, 166, 104));
-            SetBrush(resources, "ClaudeTagFgBrush", Color.FromRgb(228, 198, 150));
-            SetBrush(resources, "CodexTagBgBrush", Color.FromArgb(38, 108, 168, 206));
-            SetBrush(resources, "CodexTagFgBrush", Color.FromRgb(168, 208, 232));
-            SetBrush(resources, "AgTagBgBrush", Color.FromArgb(40, 154, 140, 196));
-            SetBrush(resources, "AgTagFgBrush", Color.FromRgb(202, 192, 230));
-
             // Low-Saturation Morandi 4-Category Palette (Dark Mode)
             // 日常工作 — Muted Champagne Sand
             SetBrush(resources, "CatWorkBgBrush", Color.FromArgb(34, 196, 168, 122));
@@ -91,13 +84,6 @@ internal static class ThemeManager
         }
         else
         {
-            SetBrush(resources, "ClaudeTagBgBrush", Color.FromArgb(34, 168, 116, 46));
-            SetBrush(resources, "ClaudeTagFgBrush", Color.FromRgb(114, 72, 18));
-            SetBrush(resources, "CodexTagBgBrush", Color.FromArgb(30, 38, 104, 152));
-            SetBrush(resources, "CodexTagFgBrush", Color.FromRgb(22, 74, 112));
-            SetBrush(resources, "AgTagBgBrush", Color.FromArgb(30, 96, 74, 152));
-            SetBrush(resources, "AgTagFgBrush", Color.FromRgb(68, 48, 118));
-
             // Low-Saturation Morandi 4-Category Palette (Light Mode — high-readability deep ink)
             // 日常工作 — Warm Sand Umber
             SetBrush(resources, "CatWorkBgBrush", Color.FromArgb(34, 166, 126, 62));

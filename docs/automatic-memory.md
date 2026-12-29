@@ -48,7 +48,7 @@ pwsh -NoProfile -File ./scripts/Install-MemoryHooks.ps1
 
 ```powershell
 ./scripts/Install-MemoryHooks.ps1 -Mode Check -Clients gemini,cursor
-./scripts/Install-MemoryHooks.ps1 -Mode Install -Clients gemini,cursor -Build ./release-memory-adapters
+./scripts/Install-MemoryHooks.ps1 -Mode Install -Clients gemini,cursor -Build ./release
 ./scripts/Install-MemoryHooks.ps1 -Mode Remove -Clients gemini,cursor
 ```
 

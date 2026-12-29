@@ -19,6 +19,8 @@
     <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="Regression" />
     <Resource Include="Assets\WhatHaveIDone.ico" />
+    <Resource Include="Assets/Clients/**/*.png" />
+    <None Update="Assets/Clients/NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildMcpBridge" AfterTargets="Build" Condition="Exists('$(TargetDir)WhatHaveIDone.exe')">
     <Copy SourceFiles="$(TargetDir)WhatHaveIDone.exe" DestinationFiles="$(TargetDir)WhidMcpBridge.exe" SkipUnchangedFiles="true" />

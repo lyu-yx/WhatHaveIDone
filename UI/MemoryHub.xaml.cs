@@ -53,8 +53,23 @@ public partial class MemoryHub : Window
 {
     internal static void ShowStandalone()
     {
-        ThemeManager.Apply(Application.Current.Resources, false, 1);
         var store=new MemoryStore(AutoMemory.Root);
+        var mode = AtomicJson.Load<AppSettings>(Path.Combine(store.Folder, "settings.json"))?.ThemeMode;
+        bool dark = mode == "Dark";
+        if (mode is not ("Dark" or "Light"))
+        {
+            try
+            {
+                dark = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme", 1) is 0;
+            }
+            catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                // Standalone mode can still open with the light palette.
+            }
+        }
+        ThemeManager.Apply(Application.Current.Resources, dark, 1);
         var doc=store.ReloadLatest();
         if(doc==null){MessageBox.Show("没有可读取的记忆快照。请先运行主程序。");return;}
         PeerSnapshot[] incoming=[];
@@ -109,12 +124,20 @@ public partial class MemoryHub : Window
             Motion.Reveal(page);
     }
 
+    internal static string ClientName(string id) => id switch
+    {
+        "claude" => "Claude Code", "codex" => "Codex", "antigravity" => "Antigravity",
+        "cursor" => "Cursor", "gemini" => "Gemini", "windsurf" => "Windsurf",
+        "copilot" => "Copilot", "opencode" => "OpenCode", "mcp" => "MCP", "cage" => "Cage",
+        _ => id
+    };
+
     private void Log()
     {
         string At(DateTimeOffset? value)=>value?.LocalDateTime.ToString("MM-dd HH:mm:ss")??"—";
         GridLog.ItemsSource=ClientReceipt.Clients.Select(id=>{
             var r=ClientReceipt.Read(folder,id);
-            return new{Name=id,Event=r?.Status??ClientReceipt.Configuration(id),Checked=At(r?.Checked),Delivered=At(r?.Delivered),Version=r?.Version??"—"};
+            return new{Name=id,DisplayName=ClientName(id),Event=r?.Status??ClientReceipt.Configuration(id),Checked=At(r?.Checked),Delivered=At(r?.Delivered),Version=r?.Version??"—"};
         }).ToArray();
     }
     private async void RefreshClick(object sender,RoutedEventArgs e)=>await RefreshHub();

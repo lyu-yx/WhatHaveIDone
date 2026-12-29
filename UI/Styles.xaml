@@ -15,6 +15,14 @@
 
     <Geometry x:Key="FocusWaves">M0,36 C39,36 50,5 83,15 S116,21 135,2 M0,34.2 C39,34.2 50,8 83,17 S116,18 135,5 M0,32.4 C39,32.4 50,11 83,19 S116,15 135,8 M0,30.6 C39,30.6 50,14 83,21 S116,12 135,11 M0,28.8 C39,28.8 50,17 83,23 S116,9 135,14 M0,27 C39,27 50,20 83,25 S116,6 135,17 M0,25.2 C39,25.2 50,23 83,27 S116,3 135,20</Geometry>
 
+    <DrawingImage x:Key="Client.cage">
+        <DrawingImage.Drawing>
+            <GeometryDrawing Geometry="M1,2 H17 V13 H1 Z M9,13 V16 M5,16 H13 M5,6 L7,8 5,10 M9,10 H13">
+                <GeometryDrawing.Pen><Pen Brush="{DynamicResource TextSecondaryBrush}" Thickness="1.5" LineJoin="Round"/></GeometryDrawing.Pen>
+            </GeometryDrawing>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
     <!-- Three linked loops stay crisp at small toolbar sizes. -->
     <DrawingImage x:Key="BrandMark">
         <DrawingImage.Drawing>
@@ -40,10 +48,8 @@
     <SolidColorBrush x:Key="CardHoverBorderBrush" Color="#946EE7D8" />
     <SolidColorBrush x:Key="FocusCardBgBrush" Color="#9E123848" />
     <SolidColorBrush x:Key="FocusCardBorderBrush" Color="#B85EEAD4" />
-    <SolidColorBrush x:Key="DoneBoxBgBrush" Color="#2E10302C" />
     <SolidColorBrush x:Key="DoneBoxBorderBrush" Color="#344ADE80" />
     <SolidColorBrush x:Key="DoneBadgeBgBrush" Color="#304ADE80" />
-    <SolidColorBrush x:Key="GoalBoxBgBrush" Color="#48104250" />
     <SolidColorBrush x:Key="GoalBoxBorderBrush" Color="#6C5EEAD4" />
     <SolidColorBrush x:Key="GoalBadgeBgBrush" Color="#365EEAD4" />
     <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#24FFFFFF" />
@@ -60,12 +66,6 @@
     <SolidColorBrush x:Key="StatusOkBrush" Color="#4ADE80" />
     <SolidColorBrush x:Key="StatusWarnBrush" Color="#FBBF24" />
     <SolidColorBrush x:Key="StatusOffBrush" Color="#788AA2" />
-    <SolidColorBrush x:Key="ClaudeTagBgBrush" Color="#32F59E0B" />
-    <SolidColorBrush x:Key="ClaudeTagFgBrush" Color="#FDD884" />
-    <SolidColorBrush x:Key="CodexTagBgBrush" Color="#3238BDF8" />
-    <SolidColorBrush x:Key="CodexTagFgBrush" Color="#9CE2FF" />
-    <SolidColorBrush x:Key="AgTagBgBrush" Color="#289A8CC4" />
-    <SolidColorBrush x:Key="AgTagFgBrush" Color="#CAC0E6" />
     <SolidColorBrush x:Key="CatWorkBgBrush" Color="#22C4A87A" />
     <SolidColorBrush x:Key="CatWorkBarBrush" Color="#BAA076" />
     <SolidColorBrush x:Key="CatWorkFgBrush" Color="#DAC49E" />
@@ -121,6 +121,7 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Focusable" Value="True" />
+        <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -224,7 +225,12 @@
                 <ControlTemplate TargetType="RadioButton">
                     <Grid Background="Transparent">
                         <Border x:Name="Hover" CornerRadius="6" Margin="1,0,1,3"/>
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,3"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,4">
+                            <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0"/>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
                         <Border x:Name="Indicator" Height="2" VerticalAlignment="Bottom" CornerRadius="1" Margin="6,0"/>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -304,14 +310,14 @@
         </Setter>
     </Style>
     <Style TargetType="ScrollBar">
-        <Setter Property="Width" Value="12"/>
+        <Setter Property="Width" Value="16"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent">
                         <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
                             <Track.Thumb>
-                                <Thumb x:Name="Handle" Padding="4,1" Background="{DynamicResource TextMutedBrush}" Opacity="0.36">
+                                <Thumb x:Name="Handle" Padding="6,1" Background="{DynamicResource TextMutedBrush}" Opacity="0.36">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
                                             <Grid Background="Transparent">
@@ -325,7 +331,7 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Handle" Property="Padding" Value="3,1"/>
+                            <Setter TargetName="Handle" Property="Padding" Value="4,1"/>
                             <Setter TargetName="Handle" Property="Opacity" Value="0.78"/>
                         </Trigger>
                         <Trigger Property="Orientation" Value="Horizontal">

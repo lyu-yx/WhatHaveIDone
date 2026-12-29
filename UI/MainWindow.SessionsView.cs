@@ -178,7 +178,7 @@ public partial class MainWindow
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
             CaretBrush = (Brush)FindResource("AccentBrush"),
             BorderThickness = new Thickness(0),
-            FontSize = 12,
+            FontSize = 13,
             ToolTip = "搜索会话标题、项目或内容"
         };
         var searchGrid = new Grid();
@@ -267,7 +267,9 @@ public partial class MainWindow
         var items = query.Take(50).ToList();
         if (items.Count == 0)
         {
-            host.Children.Add(MakeGlassCard("未匹配到会话", "请确认上方对应 Agent 监听已开启。", false));
+            host.Children.Add(string.IsNullOrWhiteSpace(_sessionSearch)
+                ? MakeGlassCard("还没有会话", "检查上方的来源是否启用，或在设置中重新扫描。", false)
+                : MakeGlassCard("没有搜索结果", "试试更短的关键词，或切换到全部来源。", false));
             return;
         }
 
@@ -279,7 +281,7 @@ public partial class MainWindow
         new TextBlock
         {
             Text = text,
-            FontSize = 11.2,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             Margin = new Thickness(3, 4, 0, 7)
@@ -324,7 +326,7 @@ public partial class MainWindow
             stack.Children.Add(new TextBlock
             {
                 Text = footerMeta,
-                FontSize = 10.6,
+                FontSize = 11.5,
                 Foreground = ThemeManager.GetBrush("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 6, 0, 0)
@@ -376,7 +378,7 @@ public partial class MainWindow
             folderBtn.Child = new TextBlock
             {
                 Text = "目录",
-                FontSize = 9.8,
+                FontSize = 12,
                 Foreground = (Brush)FindResource("TextSecondaryBrush")
             };
             folderBtn.MouseEnter += (_, _) => folderBtn.Background = (Brush)FindResource("SurfaceHoverBrush");
@@ -397,7 +399,7 @@ public partial class MainWindow
         rightControls.Children.Add(new TextBlock
         {
             Text = $"↗ {FormatRelativeTime(session.LastActivity)}",
-            FontSize = 10.5,
+            FontSize = 11.5,
             Foreground = (Brush)FindResource("AccentBrush"),
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -420,7 +422,7 @@ public partial class MainWindow
             projPill.Child = new TextBlock
             {
                 Text = session.ProjectName,
-                FontSize = 10.1,
+                FontSize = 11.5,
                 Foreground = (Brush)FindResource("TextSecondaryBrush")
             };
             leftTags.Children.Add(projPill);
@@ -450,7 +452,7 @@ public partial class MainWindow
             topicPill.Child = new TextBlock
             {
                 Text = matchedTopic.Title,
-                FontSize = 10.2,
+                FontSize = 11.5,
                 Foreground = (Brush)FindResource("AccentBrush")
             };
             leftTags.Children.Add(topicPill);
@@ -461,7 +463,7 @@ public partial class MainWindow
         stack.Children.Add(new TextBlock
         {
             Text = session.Title,
-            FontSize = 12.3,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -474,7 +476,7 @@ public partial class MainWindow
         stack.Children.Add(new TextBlock
         {
             Text = footer,
-            FontSize = 10.3,
+            FontSize = 11.5,
             Foreground = ThemeManager.GetBrush("TextMutedBrush")
         });
 
@@ -482,31 +484,30 @@ public partial class MainWindow
         return border;
     }
 
-    private Border MakeAgentTag(string source, bool clickable = false)
+    private static Border MakeAgentTag(string source, bool clickable = false)
     {
-        var (bgKey, fgKey, text) = source switch
+        var label = source.Replace("Claude Code", "Claude").Replace("Claude · Cage", "Cage");
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new ClientIcon { Client = source, Margin = new Thickness(0, 0, 5, 0) });
+        row.Children.Add(new TextBlock
         {
-            "Claude · Cage" => ("ClaudeTagBgBrush", "ClaudeTagFgBrush", "Claude · Cage"),
-            "Claude Code" => ("ClaudeTagBgBrush", "ClaudeTagFgBrush", "Claude"),
-            "Codex" => ("CodexTagBgBrush", "CodexTagFgBrush", "Codex"),
-            _ => ("AgTagBgBrush", "AgTagFgBrush", "Antigravity")
-        };
-        var pill = new Border
+            Text = clickable ? $"{label} ↗" : label, FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 98,
+            VerticalAlignment = VerticalAlignment.Center, Foreground = Ink("TextSecondary")
+        });
+        var tag = new Border
         {
-            Background = (Brush)FindResource(bgKey),
-            CornerRadius = new CornerRadius(4.5),
-            Padding = new Thickness(6, 1.5, 6, 1.5),
-            Margin = new Thickness(0, 0, 5, 2),
-            Cursor = clickable ? Cursors.Hand : Cursors.Arrow
+            Background = Ink("SurfaceSubtle"), CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 5, 2),
+            VerticalAlignment = VerticalAlignment.Center, Child = row, ToolTip = source
         };
-        pill.Child = new TextBlock
+        if (clickable)
         {
-            Text = clickable ? $"{text} ↗" : text,
-            FontSize = 10.2,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource(fgKey)
-        };
-        return pill;
+            tag.Cursor = Cursors.Hand;
+            tag.MouseEnter += (_, _) => tag.Background = Ink("SurfaceHover");
+            tag.MouseLeave += (_, _) => tag.Background = Ink("SurfaceSubtle");
+        }
+        return tag;
     }
 
     private static string FormatRelativeTime(DateTimeOffset when)

@@ -72,37 +72,6 @@ public partial class MainWindow
             Padding=new Thickness(7,1.5,7,1.5),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(7,0,0,0),Child=label};
     }
 
-    private static Border AgentBadge(string rawSource)
-    {
-        var label=rawSource.Replace("Claude Code","Claude").Replace("Claude · Cage","Cage");
-        var (bgKey,fgKey)=label switch
-        {
-            "Claude" or "Cage"=>("ClaudeTagBg","ClaudeTagFg"),
-            "Codex"=>("CodexTagBg","CodexTagFg"),
-            "Antigravity"=>("AgTagBg","AgTagFg"),
-            _=>("MemoryTag","MemoryMuted")
-        };
-        var row=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
-        row.Children.Add(new Ellipse
-        {
-            Width=5.5, Height=5.5, Fill=Ink(fgKey),
-            Margin=new Thickness(0,0,5,0), VerticalAlignment=VerticalAlignment.Center
-        });
-        row.Children.Add(new TextBlock
-        {
-            Text=label, FontSize=11.2, FontWeight=FontWeights.SemiBold,
-            Foreground=Ink(fgKey), TextWrapping=TextWrapping.NoWrap,
-            TextTrimming=TextTrimming.CharacterEllipsis, MaxWidth=86,
-            VerticalAlignment=VerticalAlignment.Center
-        });
-        return new Border
-        {
-            Background=Ink(bgKey), CornerRadius=new CornerRadius(99),
-            Padding=new Thickness(8,2.5,8.5,2.5), VerticalAlignment=VerticalAlignment.Center,
-            Margin=new Thickness(7,0,0,0), ToolTip=rawSource, Child=row
-        };
-    }
-
     private UIElement RuleRow(string id,string title,string body,string source,bool divider,string? hash=null)
     {
         var panel=new StackPanel();
@@ -115,7 +84,8 @@ public partial class MainWindow
         label.ToolTip=title;
         if(!string.IsNullOrWhiteSpace(source))
         {
-            var tag=AgentBadge(source);
+            var tag=MakeAgentTag(source);
+            tag.Margin=new Thickness(7,0,0,0);
             DockPanel.SetDock(tag,Dock.Right);
             head.Children.Add(tag);
         }

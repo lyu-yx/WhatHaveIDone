@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WhatHaveIDone;
 
-internal static class Program
+internal static partial class Program
 {
     static int count;
 
@@ -96,6 +96,11 @@ internal static class Program
         var dir = Directory.CreateTempSubdirectory("whid-");
         try
         {
+            if (args is ["--showcase", var destination])
+            {
+                Showcase(dir.FullName, Directory.CreateDirectory(destination).FullName);
+                return;
+            }
             CostTests.Run(dir.FullName,Check);
             TodoTests.Run(Check);
             CoreTests.Run(Check);
@@ -398,9 +403,23 @@ internal static class Program
         var page=(FrameworkElement)hub.Content;
         page.Measure(new Size(620,480));page.Arrange(new Rect(0,0,620,480));page.UpdateLayout();
         Check(Children<TabControl>(page).Single().Items.Count==3,"memory hub opens at minimum size");
+        var log = Children<DataGrid>(page).Single();
+        Check(log.Columns[^1].Visibility == Visibility.Collapsed, "compact receipts keep the version in a tooltip");
+        foreach (bool dark in new[] {false, true})
+        {
+            ThemeManager.Apply(app.Resources, dark, .8);
+            foreach (var name in ClientReceipt.Clients)
+            {
+                var icon = new ClientIcon { Client = name };
+                Check(icon.Source is { Width: > 0, Height: > 0 }, $"client icon {name}, dark={dark}");
+            }
+        }
+        Check(new ClientIcon { Client = "custom" }.Visibility == Visibility.Collapsed, "unknown client has no unrelated logo");
+        page.Measure(new Size(780,640));page.Arrange(new Rect(0,0,780,640));page.UpdateLayout();
+        Check(log.Columns[^1].Visibility == Visibility.Visible, "full receipts restore the version column");
         if(Environment.GetEnvironmentVariable("WHID_HUB_PREVIEW") is {Length:>0} output)
         {
-            var items=ClientReceipt.Clients.Select((id,i)=>new{Name=id,Event=i>2?"暂无记录":i==1?"无变化":"完整快照",
+            var items=ClientReceipt.Clients.Select((id,i)=>new{Name=id,DisplayName=MemoryHub.ClientName(id),Event=i>2?"暂无记录":i==1?"无变化":"完整快照",
                 Checked=i>2?"—":"12-20 09:10:20",Delivered=i>2?"—":"12-20 09:08:10",Version=i>2?"—":"5DC3AF09622008E11B02"}).ToArray();
             Children<TextBlock>(page).First(x=>x.Text=="记忆与同步").Text="记忆与同步 · 示例数据";
             Children<DataGrid>(page).Single().ItemsSource=items;
@@ -617,6 +636,13 @@ internal static class Program
         root.Measure(new Size(468,784));
         root.Arrange(new Rect(0,0,468,784));
         Capture(root, "Settings", 468);
+        root.Measure(new Size(386,480));
+        root.Arrange(new Rect(0,0,386,480));
+        root.UpdateLayout();
+        Check(Children<ScrollViewer>(window.SettingsDrawer).Any(v=>v.ScrollableHeight > 0)
+            && window.MainScroll.ActualHeight > 0, "minimum window can scroll settings and content");
+        Check(window.TabFocus.ActualWidth >= 60 && window.SyncButton.TranslatePoint(new Point(window.SyncButton.ActualWidth,0),root).X <= 386,
+            "minimum width keeps navigation and sync in view");
         var frame = new DispatcherFrame();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
         timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };

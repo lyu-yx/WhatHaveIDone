@@ -104,7 +104,7 @@ internal static class MindMapEngine
         var root = new MindMapNode
         {
             Id = "root-auto",
-            Label = "当前工作全局脉络",
+            Label = "工作脉络",
             Note = memory.CurrentFocus
         };
 
@@ -243,7 +243,7 @@ internal static class MindMapEngine
         ComputeSubtreeHeights(rootItem);
         AssignCoordinates(rootItem, x: 10, topY: 10);
 
-        double maxRight = GetMaxRight(rootItem) + 40;
+        double maxRight = GetMaxRight(rootItem) + 12;
         double totalHeight = Math.Max(320, rootItem.SubtreeHeight + 30);
         drawingCanvas.Width = maxRight;
         drawingCanvas.Height = totalHeight;
@@ -253,7 +253,7 @@ internal static class MindMapEngine
 
         // Auto-center vertically inside viewport on initial render
         double available = resourceHost.ActualWidth > 0 ? resourceHost.ActualWidth : resourceHost.Width;
-        double initScale = Math.Clamp((double.IsFinite(available) ? available - 80 : 390) / maxRight, 0.56, 1.0);
+        double initScale = Math.Clamp((double.IsFinite(available) ? available - 70 : 390) / maxRight, 0.72, 1.0);
         scaleTransform.ScaleX = initScale;
         scaleTransform.ScaleY = initScale;
         translateTransform.X = 16;
@@ -304,7 +304,7 @@ internal static class MindMapEngine
         var zoomBadgeText = new TextBlock
         {
             Text = $"{Math.Round(scaleTransform.ScaleX * 100):0}%",
-            FontSize = 10.5,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(5, 0, 5, 0),
             Foreground = (Brush)resourceHost.FindResource("TextSecondaryBrush")
@@ -393,7 +393,7 @@ internal static class MindMapEngine
         var hint = new TextBlock
         {
             Text = isReadOnlyAutoSheet ? "拖拽平移 · 滚轮缩放 · 编辑节点将自动保存为新导图" : "拖拽空白平移 · 双击文字编辑 · 悬停节点可新增或 AI 发散",
-            FontSize = 10.2,
+            FontSize = 11.5,
             Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             Margin = new Thickness(12, 8, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -439,7 +439,7 @@ internal static class MindMapEngine
             autoFocusEdit: !string.IsNullOrWhiteSpace(autoFocusEditNodeId) && node.Id == autoFocusEditNodeId,
             onAddChild, onAiExpandNode, onRenameNode, onToggleCheck, onToggleFold, onDeleteNode);
 
-        double maxCardW = depth == 0 ? 185 : depth == 1 ? 195 : 225;
+        double maxCardW = visual.MaxWidth;
         visual.Measure(new Size(maxCardW, double.PositiveInfinity));
         var desired = visual.DesiredSize;
         if (desired.Width < 70)
@@ -497,7 +497,7 @@ internal static class MindMapEngine
 
         var card = new Border
         {
-            MaxWidth = depth == 0 ? 185 : depth == 1 ? 195 : 225,
+            MaxWidth = depth == 0 ? 150 : depth == 1 ? 158 : 182,
             CornerRadius = new CornerRadius(depth == 0 ? 12 : 9.5),
             Padding = depth == 0 ? new Thickness(12, 8.5, 11, 8.5) : new Thickness(9.5, 6.5, 8.5, 6.5),
             BorderThickness = new Thickness(depth == 0 ? 1.3 : 1.0),
@@ -560,7 +560,7 @@ internal static class MindMapEngine
         {
             Text = node.Label,
             FontFamily = (FontFamily)host.FindResource(depth <= 1 ? "DisplayFont" : "BodyFont"),
-            FontSize = depth == 0 ? 13.2 : depth == 1 ? 12.3 : 11.8,
+            FontSize = depth == 0 ? 15 : depth == 1 ? 14 : 13,
             LineHeight = 17.5,
             FontWeight = depth <= 1 ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = ThemeManager.GetBrush(node.IsChecked ? "TextMutedBrush" : "TextPrimaryBrush"),
@@ -798,7 +798,7 @@ internal static class MindMapEngine
         double gap = item.Depth == 0 ? 33.0 : 28.0;
         double childrenBlockHeight = item.Children.Sum(c => c.SubtreeHeight) + gap * (item.Children.Count - 1);
         double curY = topY + (item.SubtreeHeight - childrenBlockHeight) * 0.5;
-        double childX = x + item.MeasuredSize.Width + (item.Depth == 0 ? 32.0 : 27.0);
+        double childX = x + item.MeasuredSize.Width + (item.Depth == 0 ? 26.0 : 22.0);
 
         foreach (var child in item.Children)
         {

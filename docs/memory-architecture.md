@@ -66,7 +66,7 @@ get_user_preferences 与 get_current_focus 返回的个人偏好包含 revision�
 
 ```powershell
 dotnet run --project tests/Regression.csproj -c Release
-dotnet publish WhatHaveIDone.csproj -c Release -o release-memory-adapters
+dotnet publish WhatHaveIDone.csproj -c Release -o release
 python tests/memory_transport.py
 ./tests/InstallHooks.Tests.ps1
 ```
