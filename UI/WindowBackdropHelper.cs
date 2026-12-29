@@ -580,54 +580,50 @@ internal static class WindowBackdropHelper
         return IsSystemDarkMode() ? 0.12 : 0.85;
     }
 
+    // Stay outside the window and its shadow, even on monitors with negative coordinates.
+    internal static IEnumerable<IntPoint> SamplePoints(IntRect window, IntRect screen)
+    {
+        const int size = 24;
+        if (screen.Width < size || screen.Height < size) yield break;
+        int left = window.Left - screen.Left, right = screen.Right - window.Right;
+        bool useLeft = left >= right;
+        int room = Math.Max(left, right) - size - 16;
+        if (room < 0) yield break;
+        foreach (var (distance, fraction) in new[] { (32, .30), (126, .52), (280, .70) })
+        {
+            int gap = Math.Min(room + 16, distance);
+            int x = useLeft ? window.Left - gap - size : window.Right + gap;
+            int y = window.Top + (int)(window.Height * fraction) - size / 2;
+            yield return new IntPoint(Math.Clamp(x, screen.Left, screen.Right - size),
+                Math.Clamp(y, screen.Top, screen.Bottom - size));
+        }
+    }
+
     private static double SampleWindowPerimeterLuminance(Window window)
     {
         try
         {
-            if (!TryGetWindowRectPhysical(window, out var r)) return -1;
-            int left = r.Left, top = r.Top, right = r.Right, bottom = r.Bottom;
-            if (right <= left || bottom <= top) return -1;
-
-            // Constrain sampling strictly inside the owning monitor (works reliably on negative/secondary monitor coords!)
-            var mon = GetMonitorForWindowPhysical(window);
-            var mb = mon.BoundsPx;
-
-            // Pick a 36x220 strip immediately outside the sidebar's inner edge (left side if docked right, right side if docked left)
-            const int sampleW = 36;
-            const int sampleH = 220;
-            int spaceLeft = left - mb.Left;
-            int spaceRight = mb.Right - right;
-
-            int sx;
-            if (spaceLeft >= sampleW + 10 && spaceLeft >= spaceRight)
-                sx = left - sampleW - 10;
-            else if (spaceRight >= sampleW + 10)
-                sx = right + 10;
-            else
-                sx = Math.Clamp(left - sampleW - 4, mb.Left, Math.Max(mb.Left, mb.Right - sampleW));
-
-            int sy = Math.Clamp((top + bottom) / 2 - sampleH / 2, mb.Top, Math.Max(mb.Top, mb.Bottom - sampleH));
-            int w = Math.Min(sampleW, Math.Max(1, mb.Right - sx));
-            int h = Math.Min(sampleH, Math.Max(1, mb.Bottom - sy));
-
-            using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp))
+            if (!TryGetWindowRectPhysical(window, out var rect) || rect.Width <= 0 || rect.Height <= 0) return -1;
+            var screen = GetMonitorForWindowPhysical(window).BoundsPx;
+            using var bmp = new Bitmap(24, 24, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bmp);
+            var values = new List<double>(3);
+            foreach (var p in SamplePoints(rect, screen))
             {
-                g.CopyFromScreen(sx, sy, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
+                g.CopyFromScreen(p.X, p.Y, 0, 0, bmp.Size, CopyPixelOperation.SourceCopy);
+                double total = 0;
+                for (int y = 2; y < 24; y += 5)
+                for (int x = 2; x < 24; x += 5)
+                {
+                    var c = bmp.GetPixel(x, y);
+                    total += PerceptualLuma(c.R, c.G, c.B);
+                }
+                values.Add(total / 25);
             }
-
-            double sum = 0;
-            int count = 0;
-            for (int py = 4; py < h; py += 16)
-            for (int px = 4; px < w; px += 8)
-            {
-                var c = bmp.GetPixel(px, py);
-                sum += PerceptualLuma(c.R, c.G, c.B);
-                count++;
-            }
-            return count > 0 ? sum / count : -1;
+            values.Sort();
+            return values.Count == 0 ? -1 : values[values.Count / 2];
         }
-        catch
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException or ExternalException)
         {
             return -1;
         }

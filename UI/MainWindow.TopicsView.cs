@@ -35,7 +35,7 @@ public partial class MainWindow
                 ? "正在整理最近的会话…"
                 : GeminiClient.HasApiKeyConfigured()
                     ? "点击「同步」，从最近的会话中整理进展和下一步。"
-                    : "可以先浏览本机会话、添加待办。配置 GEMINI_API_KEY 后即可同步摘要。";
+                    : "可以直接查看任务导图和会话结论。配置模型后可跨会话整理主线。";
             ContentHost.Children.Add(MakeFocusCard("开始整理", loadingText, []));
             ContentHost.Children.Add(MakePriorityStepsCard());
 

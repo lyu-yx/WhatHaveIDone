@@ -4,8 +4,12 @@ using System.Text.Json;
 
 namespace WhatHaveIDone;
 
-internal sealed record ClientReceipt(DateTimeOffset Checked,DateTimeOffset? Delivered,string? Version,string Status)
+internal sealed record ClientReceipt(DateTimeOffset Checked,DateTimeOffset? Delivered,string? Version,string Status,string? Build = null)
 {
+    // ProductVersion may be shared by two different builds. The MVID identifies the loaded module.
+    internal static readonly string CurrentBuild = typeof(ClientReceipt).Module.ModuleVersionId.ToString("N");
+    internal string BuildLabel => Build == null ? "旧回执，未报告版本"
+        : Build == CurrentBuild ? "与当前面板版本一致" : "与当前面板版本不同，请核对接入路径";
     internal static readonly string[] Clients=["codex","claude","antigravity","gemini","cursor","copilot","windsurf","opencode","cage","mcp"];
     internal static string Configuration(string id)
     {
@@ -47,7 +51,7 @@ internal sealed record ClientReceipt(DateTimeOffset Checked,DateTimeOffset? Deli
             {
                 var last=Read(folder,client);
                 var now=DateTimeOffset.Now;
-                var next=new ClientReceipt(now,delivered?now:last?.Delivered,version??last?.Version,status);
+                var next=new ClientReceipt(now,delivered?now:last?.Delivered,version??last?.Version,status,CurrentBuild);
                 var tmp=path+".tmp";
                 File.WriteAllBytes(tmp,JsonSerializer.SerializeToUtf8Bytes(next));
                 File.Move(tmp,path,true);

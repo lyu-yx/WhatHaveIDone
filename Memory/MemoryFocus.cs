@@ -9,7 +9,7 @@ internal sealed record SharedPreference(string Id, string Title, string Category
 internal sealed record ProjectRef(string Id, string Name);
 internal sealed record SharedTodo(string? TopicId, string Text);
 internal sealed record FocusSnapshot(SharedPreference[] UserPreferences, ProjectRef[] ProjectIndex,
-    string Match, string? ScopedProjectMemory, SharedTodo[] PriorityTodos);
+    string Match, string? ScopedProjectMemory, SharedTodo[] PriorityTodos, WorkHandoff[] RecentWork);
 
 // All consumers use the same visibility rules. No transport or client fields in the result.
 internal static class MemoryFocus
@@ -42,6 +42,7 @@ internal static class MemoryFocus
             !p.IsCompleted && p.TopicId==current!.LinkedTopicId)
             .Select(p=>new SharedTodo(p.TopicId,DisclosureFilter.Clean(p.Text))).ToArray();
         return new(personal,index,current!=null?"matched":matches.Length>1?"ambiguous":scoped?"unmatched":"index",
-            current==null?null:SceneSyncEngine.Brief(doc,current,false,path),todos);
+            current==null?null:SceneSyncEngine.Brief(doc,current,false,path,includeHistory:false),todos,
+            current==null?[]:WorkHandoff.ForProject(work,current,path,indexedSession));
     }
 }

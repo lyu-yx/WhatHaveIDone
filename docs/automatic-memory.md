@@ -24,10 +24,9 @@
 
 ## 每轮增量检查
 
-在仓库目录执行以下命令。安装脚本适用于 Windows PowerShell 7，默认安装到当前用户的 LocalAppData 下。路径含有空格或其他不支持的字符时会在修改前停止。
+在仓库根目录或解压后的便携包根目录使用 PowerShell 7。源码版先执行 `.\build.ps1`。脚本优先取根目录的程序，其次查找 `release` 和 `bin/Release/net10.0-windows`。可用 `-Build` 指定目录。目标用户目录含空格或不支持的字符时，脚本会在修改前停止。
 
 ```powershell
-dotnet build WhatHaveIDone.csproj -c Release
 pwsh -NoProfile -File ./scripts/Install-MemoryHooks.ps1
 ```
 

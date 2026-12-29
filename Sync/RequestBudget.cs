@@ -50,8 +50,12 @@ internal sealed class RequestBudget
         try
         {
             using var doc=System.Text.Json.JsonDocument.Parse(raw);
-            var usage=doc.RootElement.GetProperty("usageMetadata");
-            used=usage.GetProperty("totalTokenCount").GetInt32().ToString();
+            if(doc.RootElement.TryGetProperty("usageMetadata",out var usageMeta) &&
+                usageMeta.TryGetProperty("totalTokenCount",out var totalGem))
+                used=totalGem.GetInt32().ToString();
+            else if(doc.RootElement.TryGetProperty("usage",out var usageOpenAi) &&
+                usageOpenAi.TryGetProperty("total_tokens",out var totalOai))
+                used=totalOai.GetInt32().ToString();
         }
         catch(Exception){}
         try{lock(Gate)File.AppendAllText(Path.Combine(Folder,"usage.log"),$"{DateTimeOffset.Now:o} {purpose} HTTP={status} actualTokens={used}"+Environment.NewLine);}

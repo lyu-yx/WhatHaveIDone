@@ -62,6 +62,8 @@ internal static class MemoryDelivery
     internal static Dictionary<string,string> VisibleRows(FocusSnapshot focus,string client="")
     {
         var rows=new Dictionary<string,string>();
+        // Bound each layer independently. Explicit MCP reads still return full rules.
+        int remaining = 1800;
         foreach(var p in focus.UserPreferences)
         {
             if(IsNativeGlobalRuleForClient(p.OriginKey,client))continue;
@@ -70,15 +72,31 @@ internal static class MemoryDelivery
                 ? CompactGlobalRuleForHook(p.Rule)
                 : DisclosureFilter.Clean(p.Rule);
             if(string.IsNullOrWhiteSpace(body))continue;
-            rows[key]=DisclosureFilter.Clean(p.Title)+" · "+body;
+            string rule = DisclosureFilter.Clean(p.Title)+" · "+body;
+            if (rule.Length > remaining) continue;
+            remaining -= rule.Length;
+            rows[key] = rule;
         }
         if(focus.Match!="matched")return rows;
+        foreach (var item in focus.RecentWork)
+            rows["h"+Hash(item.SessionId)[..16]] = item.Line;
+        int facts = 1600, progress = 1800;
         foreach(var line in (focus.ScopedProjectMemory??"").Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
         {
-            if(line.StartsWith("会话 · ",StringComparison.Ordinal))continue;
-            rows["m"+Hash(line)[..16]]=line;
+            if (line.StartsWith('['))
+            {
+                if (line.Length > facts) continue;
+                facts -= line.Length;
+                rows["f"+Hash(line)[..16]] = line;
+            }
+            else
+            {
+                if (line.Length > progress) continue;
+                progress -= line.Length;
+                rows["m"+Hash(line)[..16]] = line;
+            }
         }
-        foreach(var todo in focus.PriorityTodos)
+        foreach(var todo in focus.PriorityTodos.Take(6))
         {
             var text="待办 · "+todo.Text;
             rows["t"+Hash(text)[..16]]=text;
@@ -106,7 +124,7 @@ internal static class MemoryDelivery
             var pointer=Path.Combine(dir,"current.json");
             if(!File.Exists(pointer))return null;
             var excluded=Path.Combine(dir,"excluded.json");
-            string Generation()=>Hash("5|"+File.ReadAllText(pointer)+"|"+File.GetLastWriteTimeUtc(excluded).Ticks);
+            string Generation()=>Hash("6|"+request.IndexedSession+"|"+File.ReadAllText(pointer)+"|"+File.GetLastWriteTimeUtc(excluded).Ticks);
             string generation=Generation();
             if(old?.Digests==null)old=null;
             // If the caller lost a response, resending a snapshot is safer than
@@ -119,13 +137,18 @@ internal static class MemoryDelivery
             var focus=MemoryFocus.Read(doc,cwd,indexedSession:request.IndexedSession);
             var rows=VisibleRows(focus,request.Client);
             var digests=rows.ToDictionary(x=>x.Key,x=>Hash(x.Value));
-            var version=Hash(scope+"|"+focus.Match+"|"+string.Join("|",digests.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key+x.Value)))[..20];
+            string Layer(bool durable) => Hash(string.Join("|", digests
+                .Where(x => (x.Key[0] is 'p' or 'f') == durable)
+                .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + x.Value)))[..20];
+            var longTerm = Layer(true);
+            var working = Layer(false);
+            var version = Hash(scope+"|"+focus.Match+"|"+longTerm+"|"+working)[..20];
             if(reset || old!.Version!=version)
             {
                 var changed=rows.Where(x=>reset || old!.Digests.GetValueOrDefault(x.Key)!=digests[x.Key])
                     .ToDictionary(x=>x.Key,x=>x.Value);
                 var removed=reset ? Array.Empty<string>() : old!.Digests.Keys.Except(rows.Keys).ToArray();
-                var payload=JsonSerializer.Serialize(new {version,mode=reset?"snapshot":"delta",match=focus.Match,upsert=changed,remove=removed},Compact);
+                var payload=JsonSerializer.Serialize(new {version,longTerm,working,mode=reset?"snapshot":"delta",match=focus.Match,upsert=changed,remove=removed},Compact);
                 emit(payload);
             }
             // A concurrent save may have changed the pointer during the read.

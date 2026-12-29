@@ -352,31 +352,19 @@ public partial class MainWindow
         var liveSessions = _sessions.Where(s => !s.IsIndexOnly).Take(18).ToList();
         if (liveSessions.Count == 0) return;
 
-        var groups = liveSessions
-            .GroupBy(s => !SessionReader.IsNoisyFolderName(s.ProjectName) && s.ProjectName != "Antigravity" && s.ProjectName != "Codex"
-                ? s.ProjectName
-                : s.Source)
-            .OrderByDescending(g => g.Max(x => x.LastActivity))
-            .Take(5)
-            .ToList();
-
-        ContentHost.Children.Add(MakeSectionLabel($"最近活跃归类 · {groups.Count}"));
-        foreach (var g in groups)
+        ContentHost.Children.Add(MakeSectionLabel("最近会话 · 点击查看任务导图"));
+        var ids = liveSessions.Select(s => s.Id).ToHashSet();
+        var reports = WorkHandoff.Latest(_memory.Work, _memory.Work.Core.Where(x => ids.Contains(x.Session)))
+            .ToDictionary(x => x.SessionId);
+        foreach (var session in liveSessions.Take(6))
         {
-            var latest = g.OrderByDescending(x => x.LastActivity).First();
-            var pseudo = new TopicThread
-            {
-                TopicId = "local-" + g.Key,
-                Title = $"{g.Key} 相关工作",
-                ContextSummary = $"检测到 {g.Count()} 个关联会话，首次同步后自动提炼主线总结。",
-                Status = "待同步",
-                DoneItems = g.OrderByDescending(x => x.LastActivity).Take(3).Select(x => x.Title).ToList(),
-                Sources = g.Select(x => x.Source).Distinct().ToList(),
-                SessionIds = g.Select(x => x.Id).ToList(),
-                SessionCount = g.Count(),
-                LastActivity = latest.LastActivity
-            };
-            ContentHost.Children.Add(MakeTopicThreadCard(pseudo, animPlan: null));
+            var body = new StackPanel();
+            body.Children.Add(ReadText(ShortLine(session.Title, 46), 14, "TextPrimary", true));
+            if (reports.TryGetValue(session.Id, out var report))
+                body.Children.Add(ReadText(report.Result, 13, "TextSecondary"));
+            body.Children.Add(ReadText($"{session.Source}  ·  {FormatRelativeTime(session.LastActivity)}", 12, "TextMuted"));
+            var open = ReadButton(body, () => OpenTaskMap(TaskMap.ForSession(_memory, session)), new Thickness(12));
+            ContentHost.Children.Add(Sheet(open));
         }
     }
 
@@ -690,6 +678,14 @@ public partial class MainWindow
             };
             sessLink.Margin = new Thickness(9, 0, 0, 2);
             metaRow.Children.Add(sessLink);
+        }
+        if (!topic.TopicId.StartsWith("local-", StringComparison.Ordinal))
+        {
+            var map = TodoButton("导图", () => OpenTaskMap("topic:" + topic.TopicId));
+            map.Foreground = Ink("Accent");
+            map.Background = Brushes.Transparent;
+            map.ToolTip = "查看这个任务的指令与回复";
+            metaRow.Children.Add(map);
         }
         stack.Children.Add(metaRow);
         if (sources.Children.Count > 0) stack.Children.Add(sources);

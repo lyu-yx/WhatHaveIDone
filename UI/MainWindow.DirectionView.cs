@@ -15,6 +15,7 @@ public partial class MainWindow
     private bool _dreamRunning;
     private DateTimeOffset _nextDreamCheck;
     private bool _personalPage;
+    private bool _handoffPage;
     private string? _selectedScene;
     private readonly HashSet<string> _fullRules = [];
 
@@ -163,12 +164,13 @@ public partial class MainWindow
         foreach(bool personal in new[]{true,false})
         {
             var item=ReadButton(personal?$"个人偏好 · {personalRows.Length}":$"项目偏好 · {projectCount}",()=>{
-                if(_personalPage==personal)return;
+                if(!_handoffPage && _personalPage==personal)return;
+                _handoffPage=false;
                 _personalPage=personal;
                 MainScroll.ScrollToTop();
                 RenderCurrentTab();
-            },new Thickness(13,7,13,7));
-            if(personal==_personalPage)
+            },new Thickness(9,7,9,7));
+            if(!_handoffPage && personal==_personalPage)
             {
                 item.Background=Ink("AccentSoft");
                 item.BorderBrush=Ink("MemoryEdge");
@@ -178,8 +180,26 @@ public partial class MainWindow
             }
             tabs.Children.Add(item);
         }
+        var handoff = ReadButton("任务接力", () =>
+        {
+            _handoffPage = true;
+            MainScroll.ScrollToTop();
+            RenderCurrentTab();
+        }, new Thickness(9,7,9,7));
+        if (_handoffPage)
+        {
+            handoff.Background = Ink("AccentSoft");
+            handoff.Foreground = Ink("Accent");
+            handoff.FontWeight = FontWeights.SemiBold;
+        }
+        tabs.Children.Add(handoff);
         ContentHost.Children.Add(new Border { Child=tabs,Background=Ink("SurfaceSubtle"), CornerRadius=new CornerRadius(11),
             Padding=new Thickness(3),HorizontalAlignment=HorizontalAlignment.Left, Margin=new Thickness(0,3,0,0) });
+        if (_handoffPage)
+        {
+            RenderHandoffs();
+            return;
+        }
         var status=new StackPanel {Orientation=Orientation.Horizontal,Margin=new Thickness(3,10,0,12)};
         bool available=_personalPage?personalRows.Any(p=>p.Visible):projects.Any(p=>p.Facts.Any(f=>f.Shared)||p.Notes.Length>0);
         status.Children.Add(new Ellipse {Width=6,Height=6,Fill=Ink(available?"StatusOk":"StatusOff"),Margin=new Thickness(0,0,7,0)});
@@ -192,6 +212,43 @@ public partial class MainWindow
         MemoryStamp.Text=_lastNativeScan==null?"":$"扫描于 {_lastNativeScan:HH:mm}";
         if(_personalPage)RenderPersonal(personalRows,wide);
         else RenderProjects(projects,wide);
+    }
+
+    private void RenderHandoffs()
+    {
+        MemoryStamp.Text = _lastLocalScan == null ? "" : $"扫描 {_lastLocalScan:HH:mm}";
+        var work = _memory.Work;
+        var tasks = TaskMap.Choices(_memory, _sessions);
+        var enabled = EnabledSources();
+        var reports = WorkHandoff.Latest(work, work.Core.Where(r => enabled.Contains(
+            r.Agent.Contains("Cage") ? "Claude Code" : r.Agent))).ToDictionary(r => r.SessionId);
+        string Stamp(DateTimeOffset time) => time == default ? "暂无" : time.LocalDateTime.ToString("MM-dd HH:mm");
+        var freshness = ReadText($"主线整理  {Stamp(_memory.LastCloudUpdate)}    ·    偏好提炼  {Stamp(work.LastPreferenceDream)}", 11.5, "TextMuted");
+        freshness.Margin = new Thickness(3, 10, 0, 10);
+        ContentHost.Children.Add(freshness);
+        int shown = 0;
+        foreach (var task in tasks)
+        {
+            var items = task.Sessions.Select(id => reports.GetValueOrDefault(id)).OfType<WorkHandoff>()
+                .OrderByDescending(x => x.At).Take(3).ToArray();
+            if (items.Length == 0) continue;
+            var body = new StackPanel { Margin = new Thickness(13,10,13,10) };
+            body.Children.Add(ReadButton(ReadText(ShortLine(task.Title,42)+"  ›", 14, "Accent", true),
+                () => OpenTaskMap(task.Id), new Thickness(0,4,0,4)));
+            foreach (var item in items)
+            {
+                var header = new DockPanel { Margin = new Thickness(0,6,0,3) };
+                header.Children.Add(MakeAgentTag(item.Agent));
+                header.Children.Add(ReadText($"{item.State}   ·   {item.At.LocalDateTime:MM-dd HH:mm}", 11.5, "TextMuted"));
+                body.Children.Add(header);
+                var detail = ReadText(item.Result, 13);
+                detail.ToolTip = item.Title + " · " + item.SessionId;
+                body.Children.Add(detail);
+            }
+            ContentHost.Children.Add(Sheet(body));
+            if (++shown == 12) break;
+        }
+        if (shown == 0) ContentHost.Children.Add(MakeGlassCard("暂无交接记录", "有明确结论的会话会出现在这里。进行中的指令可在任务导图查看。",false));
     }
 
     private void RenderPersonal(UserPreference[] preferences,bool wide)

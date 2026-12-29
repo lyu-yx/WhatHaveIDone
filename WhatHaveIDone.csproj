@@ -11,7 +11,7 @@
     <RootNamespace>WhatHaveIDone</RootNamespace>
     <ApplicationIcon>Assets\WhatHaveIDone.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>4.0.0-rc.7</Version>
+    <Version>4.0.0-rc.8</Version>
     <Product>WhatHaveIDone</Product>
     <Description>Translucent Windows 11 Acrylic floating working-memory dock for Claude Code, Codex, and Antigravity</Description>
   </PropertyGroup>
@@ -21,6 +21,7 @@
     <Resource Include="Assets\WhatHaveIDone.ico" />
     <Resource Include="Assets/Clients/**/*.png" />
     <None Update="Assets/Clients/NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="LICENSE;scripts/Install-Memory*.ps1" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildMcpBridge" AfterTargets="Build" Condition="Exists('$(TargetDir)WhatHaveIDone.exe')">
     <Copy SourceFiles="$(TargetDir)WhatHaveIDone.exe" DestinationFiles="$(TargetDir)WhidMcpBridge.exe" SkipUnchangedFiles="true" />

@@ -2,11 +2,19 @@
 param(
     [Parameter(Mandatory)][ValidateSet('copilot','windsurf','opencode')][string]$Client,
     [ValidateSet('Check','Install','Remove')][string]$Mode='Check',
-    [string]$Program=(if(Test-Path (Join-Path $PSScriptRoot 'WhatHaveIDone.exe')){Join-Path $PSScriptRoot 'WhatHaveIDone.exe'}else{Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/net10.0-windows/WhatHaveIDone.exe'}),
+    [string]$Program,
     [string]$ProfileRoot=$HOME
 )
 $ErrorActionPreference='Stop'
-$program=[IO.Path]::GetFullPath($Program)
+if (!$Program) {
+    $root = Split-Path -Parent $PSScriptRoot
+    $Program = Join-Path $root 'bin/Release/net10.0-windows/WhatHaveIDone.exe'
+    foreach ($dir in @($PSScriptRoot, $root, (Join-Path $root 'release'))) {
+        $candidate = Join-Path $dir 'WhatHaveIDone.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $Program = $candidate; break }
+    }
+}
+$program = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Program)
 if($Mode -eq 'Install' -and !(Test-Path -LiteralPath $program -PathType Leaf)){throw 'Missing WhatHaveIDone.exe'}
 $path=Join-Path $ProfileRoot (@{
     copilot='AppData/Roaming/Code/User/mcp.json'

@@ -79,7 +79,7 @@ internal partial class DirectionWindow : Window
     private async void Backfill(object s,RoutedEventArgs e)
     {
         if(filling!=null){filling.Cancel();return;}
-        if(MessageBox.Show(this,"将读取已启用来源的历史，在 MemoryV5/evidence 保存本地脱敏消息索引和来源路径。不会请求 Gemini。是否继续？",
+        if(MessageBox.Show(this,"将读取已启用来源的历史，在 MemoryV5/evidence 保存本地脱敏消息索引和来源路径。不会调用模型。是否继续？",
             "回填历史",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
         filling=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         Fill.Content="取消回填";
@@ -238,7 +238,7 @@ internal partial class DirectionWindow : Window
         Label(d.Materials.Count>0?$"仅整理已选择的 {d.Materials.Count} 条素材中的新内容。":
             work.Directions.Count(x=>x.Projects.Contains(Project))>1?"同一项目有多个方向。请在「查找证据」中给本方向添加素材。":
             "本方向未指定素材，将选取当前项目的新片段。也可以在「查找证据」里指定素材。");
-        Label("把本方向的资料交给 Gemini，生成当前判断、缺口和下一步。先预览，确认后消耗额度。草稿可直接读，采纳后才写入项目。");
+        Label("把本方向的资料交给已配置的模型，生成当前判断、缺口和下一步。先预览，确认后消耗额度。草稿可直接读，采纳后才写入项目。");
         Actions(("预览本轮请求",()=>{
             var draft=DreamEngine.Prepare(work,d,Project,Hits);
             if(draft==null){Status.Text="暂无可验证的新片段，或目标与笔记过长";return;}

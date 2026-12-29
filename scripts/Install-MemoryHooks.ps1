@@ -1,12 +1,19 @@
 #Requires -Version 7.0
 param(
-    [string]$Build = (Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/net10.0-windows'),
+    [string]$Build,
     [ValidateSet('codex','claude','antigravity','gemini','cursor')]
     [string[]]$Clients = @('codex','claude','antigravity'),
     [ValidateSet('Install','Check','Remove')][string]$Mode='Install',
     [string]$ProfileRoot=$HOME
 )
 $ErrorActionPreference='Stop'
+if (!$Build) {
+    $root = Split-Path -Parent $PSScriptRoot
+    $Build = Join-Path $root 'bin/Release/net10.0-windows'
+    foreach ($dir in @($root, (Join-Path $root 'release'))) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'WhatHaveIDone.exe') -PathType Leaf) { $Build = $dir; break }
+    }
+}
 $dest=Join-Path $ProfileRoot 'AppData/Local/WhatHaveIDone/PromptHook'
 $exe=Join-Path $dest 'WhidMemoryHook.exe'
 $command=$exe.Replace('\','/')

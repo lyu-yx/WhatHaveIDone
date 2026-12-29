@@ -162,7 +162,7 @@
                                         <DataTemplate>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
                                                 <local:ClientIcon Client="{Binding Name}" Width="19" Height="19" Margin="0,0,8,0"/>
-                                                <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding Version}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding Detail}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>

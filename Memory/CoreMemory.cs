@@ -6,7 +6,10 @@ using System.Text.RegularExpressions;
 namespace WhatHaveIDone;
 
 internal sealed record Instruction(string Id,string Session,string Agent,string Project,DateTimeOffset When,
-    string Intent,string Request,string Outcome,string State,string[] Sources,string? Parent);
+    string Intent,string Request,string Outcome,string State,string[] Sources,string? Parent)
+{
+    public DateTimeOffset? ReplyAt { get; init; }
+}
 internal sealed record RetiredGoal(string TopicId,string Text,string Reason,bool Priority);
 
 internal static class CoreMemory
@@ -80,7 +83,7 @@ internal static class CoreMemory
                 _=>a.Length==0?"等待结果":Regex.IsMatch(a,"没找到|未找到|还没找到|未完成|失败|尚未")?"待核实":"已有回复"
             };
             list.Add(new(row.Id,t.Session,t.Agent,t.Project,row.Time,kind,Clip(q,180),Clip(a,225),status,
-                reply==null?[row.Id]:[row.Id,reply.Id],parent));
+                reply==null?[row.Id]:[row.Id,reply.Id],parent) { ReplyAt = reply?.Time });
             if(parent!=null && kind is "已找到" or "找到并保存" or "取消或收口")
             {
                 int k=list.FindIndex(x=>x.Id==parent);
@@ -122,8 +125,11 @@ internal static class CoreMemory
             {
                 if(item.Sources.Any(w.Forgotten.Contains))continue;
                 if(rows.TryGetValue(item.Id,out var old)&&old.State==item.State&&old.Outcome==item.Outcome
-                    &&old.Intent==item.Intent&&old.Sources.SequenceEqual(item.Sources))continue;
-                w.Summaries.Remove(item.Id);
+                    &&old.Intent==item.Intent&&old.Sources.SequenceEqual(item.Sources))
+                {
+                    if (old.ReplyAt == item.ReplyAt) continue;
+                }
+                else w.Summaries.Remove(item.Id);
                 rows[item.Id]=item;
                 changed=true;
             }

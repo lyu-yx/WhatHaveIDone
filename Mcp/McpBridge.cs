@@ -35,7 +35,7 @@ internal sealed class McpBridge(string executable, string dataDir) : IDisposable
     }
 
     internal static bool CanRetry(string? tool) => tool is "get_current_focus" or "get_memory_changes" or
-        "get_project_briefing" or "get_user_preferences" or "list_topics" or
+        "get_project_briefing" or "list_task_catalog" or "get_user_preferences" or "list_topics" or
         "search_memory" or "get_session_transcript";
 
     internal string? Dispatch(string line)

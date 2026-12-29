@@ -427,23 +427,38 @@ internal static class AgentLauncher
     {
         var fromPath = FindOnPath("cage.exe");
         if (!string.IsNullOrWhiteSpace(fromPath)) return fromPath;
-        var candidates = new[]
+        var cageHome = Environment.GetEnvironmentVariable("CAGE_HOME");
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(cageHome))
         {
-            @"D:\Cage\resources\cage.exe",
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "resources", "cage.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "resources", "cage.exe")
-        };
+            candidates.Add(Path.Combine(cageHome.Trim(), "resources", "cage.exe"));
+            candidates.Add(Path.Combine(cageHome.Trim(), "cage.exe"));
+        }
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "resources", "cage.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "resources", "cage.exe"));
         return candidates.FirstOrDefault(File.Exists);
     }
 
     private static string? FindCageGuiExe()
     {
-        var candidates = new[]
+        var candidates = new List<string>();
+        var cageHome = Environment.GetEnvironmentVariable("CAGE_HOME");
+        if (!string.IsNullOrWhiteSpace(cageHome))
+            candidates.Add(Path.Combine(cageHome.Trim(), "Cage.exe"));
+        var cli = FindOnPath("cage.exe");
+        if (!string.IsNullOrWhiteSpace(cli))
         {
-            @"D:\Cage\Cage.exe",
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "Cage.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "Cage.exe")
-        };
+            var cliDir = Path.GetDirectoryName(cli);
+            if (!string.IsNullOrWhiteSpace(cliDir))
+            {
+                candidates.Add(Path.Combine(cliDir, "Cage.exe"));
+                var parent = Path.GetDirectoryName(cliDir);
+                if (!string.IsNullOrWhiteSpace(parent))
+                    candidates.Add(Path.Combine(parent, "Cage.exe"));
+            }
+        }
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "Cage.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "Cage.exe"));
         return candidates.FirstOrDefault(File.Exists);
     }
 

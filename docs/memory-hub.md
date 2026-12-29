@@ -35,7 +35,7 @@
 
 ## 扩展客户端
 
-在已构建的仓库根目录用 PowerShell 7 运行。默认 Check 只检查配置。Install 添加本地 MCP 服务。Remove 只移除匹配本目录程序的条目。不要移动已注册的程序目录。
+在已构建的仓库或解压后的便携包根目录用 PowerShell 7 运行。默认 Check 只检查配置。Install 添加本地 MCP 服务。Remove 只移除匹配本目录程序的条目。不要移动已注册的程序目录。
 
 ```powershell
 ./scripts/Install-MemoryClients.ps1 -Client copilot -Mode Check
@@ -47,4 +47,4 @@
 
 ## 验证范围
 
-回归涵盖模拟双端交换、写入保护、管理面板最小尺寸和六种钩子输入。运行 tests/cage_exchange.py 测试三个模拟 Claude 配置目录。运行 tests/memory_transport.py 比较发布程序的六种钩子与 MCP 实际进程输出。模拟测试不代表全部客户端实机交互已验证。
+将鼠标停在客户端名称上可以比对最近一次写回执的组件与面板是否来自同一构建。旧版回执没有构建标识，无法判断版本。握手、检查和交付分别记录，不能凭回执判断助手是否遵循了某条偏好。参见[一次交接的验证步骤](memory-architecture.md#验证一次交接)。

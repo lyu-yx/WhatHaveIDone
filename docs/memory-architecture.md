@@ -1,4 +1,4 @@
-# 跨客户端记忆管理开发计划
+# 跨客户端记忆与任务交接
 
 当前进度与实际限制见[管理面板与设备交换说明](memory-hub.md)。
 
@@ -35,6 +35,21 @@ MCP upsert_user_preference → PreferenceService → MemoryStore.Save → 通知
 5. 个人偏好使用 revision 检查单条写入，整个文件由存储层检查保存代次。需要保留冲突内容时先重读并向用户说明差异。旧客户端省略 expectedRevision 时不会获得单条版本保护。
 6. 45 天未更新的主动偏好满足现有过期候选条件之一。锁定项不参与。提出退出后仍可读取，用户确认退出才停止后续共享。原对话中已收到的文字无法撤回。
 
+## 从最近进展查到一轮对话
+
+| 需要的范围 | 读取方式 | 限制 |
+| --- | --- | --- |
+| 最近交接 | `get_current_focus(cwd)` 的 `recentWork` | 最多五个会话，按最后回复时间排序，旧数据回退到请求时间 |
+| 项目目录 | `list_task_catalog(cwd, agent?, limit?)` | 先按助手筛选，默认 50 条，最多 100 条。只列能提取结论的会话 |
+| 关键词 | `search_memory(cwd, query)` | 最多八个检索词，按标题、片段及正文命中情况排序 |
+| 具体证据 | `get_session_transcript(cwd, sessionId)` | 返回可用的近期问答。存在本地源文件时还会提供路径，原始内容可能包含敏感信息 |
+
+任务导图按话题或独立方向显示，不能确定唯一归属的会话保留单独入口。接力页每个任务显示最多三个会话。最近一轮只有请求时，等待回复，不用旧结论代替。用户确认、已有摘要和回复中的明确结论按顺序复用。助手报告不等于程序已独立验证。
+
+交接、目录和带工作目录的会话读取共用同一套归属规则。尚未分配到话题的 Codex、Claude Code 会话，只有原生工作目录与唯一项目根完全匹配才会补入。Antigravity 从对话推断的路径不用于这一步。多副本项目不自动发送跨副本话题目标。
+
+自动分发给个人偏好、项目事实和进展分别预留正文空间。工作报告使用稳定的会话键。最新结果改变时只更新该项。已知会话索引的钩子会跳过该会话自己的交接。快照和增量含长期规则指纹 `longTerm` 和工作进展指纹 `working`，客户端确认仍用整体 `version`。这些指纹反映本地交付内容，不代表模型缓存命中率。
+
 ## 客户端能力
 
 | 客户端 | 事件 | 结果字段与局限 |
@@ -60,15 +75,8 @@ MCP upsert_user_preference → PreferenceService → MemoryStore.Save → 通知
 
 get_user_preferences 与 get_current_focus 返回的个人偏好包含 revision。更新同名偏好时将该值传给 upsert_user_preference 的 expectedRevision，仅新建时传 new。这个值和会话 version 用途不同。当前冲突检查不覆盖所有项目事实或原生文件编辑。
 
-## 开发与回归
+## 验证一次交接
 
-在仓库根目录使用 PowerShell 7，.NET 10 Windows Desktop 和 Python 3。
+在 Windows 仓库根目录运行 `.\build.ps1`。打开发布目录中的程序，在无敏感信息的测试项目中让一个助手留下可核验的结果。切换另一个客户端，使用相同工作目录，先检查最近交接，再按返回的会话编号读取记录。
 
-```powershell
-dotnet run --project tests/Regression.csproj -c Release
-dotnet publish WhatHaveIDone.csproj -c Release -o release
-python tests/memory_transport.py
-./tests/InstallHooks.Tests.ps1
-```
-
-测试分别覆盖业务逻辑、发布版标准输入输出和临时用户配置。安装测试需使用不含空格及 shell 特殊字符的临时目录。安装与停用见[操作说明](automatic-memory.md)。
+切换到无关目录，确认没有携带前一个项目的进展。回到原项目并修改一条记录，检查是否只交付变化，再次触发时应无新增正文。客户端授权、钩子触发和程序返回内容要分别核对。安装和停用步骤见[自动读取共享记忆](automatic-memory.md)。

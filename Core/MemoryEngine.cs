@@ -19,7 +19,10 @@ internal sealed record PendingWorkSummary(
     int UnsyncedSessionCount,
     int TotalRemainingUnsyncedCount,
     int UnsyncedMessageCount,
-    bool IsInitialBootstrap);
+    bool IsInitialBootstrap)
+{
+    public int ReusedSessions { get; init; }
+}
 
 internal static class MemoryEngine
 {
@@ -287,6 +290,24 @@ internal static class MemoryEngine
             score = Math.Max(score, 4.0);
         }
 
+        int reused = 0;
+        if (!forceReanalyze && allPending.Count > 0)
+        {
+            // Filter before the batch cap. Never advance a cloud cursor for local work.
+            var turns = memory.Work.Core.ToLookup(x => x.Session);
+            allPending.RemoveAll(item =>
+            {
+                var session = item.Session;
+                if (session.IsIndexOnly || session.Messages.LastOrDefault()?.Role != "assistant") return true;
+                var latest = turns[session.Id].MaxBy(x => x.When);
+                if (latest == null || latest.Sources.Length != 2 ||
+                    latest.Sources[1] != session.Messages[^1].EvidenceId ||
+                    WorkHandoff.From(memory.Work, latest) == null) return false;
+                reused++;
+                return true;
+            });
+            score = allPending.Sum(item => item.DeltaMessages.Count);
+        }
         if (activeProjects.Count >= 2) score += 1.5;
 
         int batchCap = isBootstrap || forceReanalyze ? 18 : 15;
@@ -299,7 +320,7 @@ internal static class MemoryEngine
             selected.Count,
             allPending.Count,
             selectedMsgs,
-            isBootstrap);
+            isBootstrap) { ReusedSessions = reused };
     }
 
     /// <summary>

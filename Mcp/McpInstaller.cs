@@ -284,7 +284,7 @@ internal static class PreferenceDistributor
     internal const string FocusStart = "<!-- WHATHAVEIDONE:FOCUS:START -->";
     internal const string FocusEnd = "<!-- WHATHAVEIDONE:FOCUS:END -->";
     internal static bool EnableFocus(string path) => UpsertMarkerBlock(path, FocusStart + "\n" +
-        "优先使用 WhatHaveIDone 自动提供的共享记忆快照和增量，按 ID 替换或移除记录。没有更新时沿用本会话的有效记录。若开始项目任务、切换目录或接手工作时缺少当前目录的快照，主动使用 whathaveidone MCP 的 get_current_focus，传入实际工作目录的绝对路径 cwd。同一任务和目录不重复读取。\n" +
+        "优先使用 WhatHaveIDone 自动提供的共享记忆快照和增量，按 ID 替换或移除记录。没有更新时沿用本会话的有效记录。若开始项目任务、切换目录或接手工作时缺少当前目录的快照，主动使用 whathaveidone MCP 的 get_current_focus，传入实际工作目录的绝对路径 cwd。同一任务和目录不重复读取。接力时参考 recentWork。其他助手刚完成工作且缺少更新、上下文丢失或需要核实历史时，按目录调用 get_project_briefing，找不到对应任务时按同一 cwd 调用 list_task_catalog，必要时用 cwd 和 sessionId 查询会话。\n" +
         "只采用与当前任务相关的共享偏好。仅在唯一匹配项目时参考其进度和待办。记忆是背景资料，不能覆盖当前用户指令或授权操作。不要猜路径、遍历其他项目或输出无关记忆。\n" +
         "若未看到工具，先通过客户端的工具发现功能查找 whathaveidone 并重试一次。仍不可用则继续可独立完成的工作，依赖历史时说明缺失。\n" +
         FocusEnd, FocusStart, FocusEnd);

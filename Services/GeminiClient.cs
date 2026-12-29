@@ -28,10 +28,20 @@ internal sealed record PreparedMemoryEvolution(
 
 internal sealed record GeminiEvolutionResult(MemoryEvolutionPatch Patch, string ModelUsed);
 
+internal sealed record LlmProviderConfig(
+    string Kind, // "gemini" or "openai"
+    string ApiKey,
+    string Endpoint,
+    string PrimaryModel,
+    string BackgroundModel,
+    bool IsLocal);
+
 internal static class GeminiClient
 {
     private static readonly HttpClient Http = CreateHttpClient();
     private static readonly string[] Models = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-3.5-flash-lite"];
+    private const string DefaultOpenAiBaseUrl = "https://api.openai.com/v1";
+    private const string DefaultOpenAiModel = "gpt-4o-mini";
     private const int MaxPromptChars = 10_800;
 
     private static HttpClient CreateHttpClient()
@@ -56,11 +66,23 @@ internal static class GeminiClient
     private static readonly Regex CodeFenceRx = new(@"```[\s\S]*?```", RegexOptions.Compiled);
     private static readonly Regex MarkdownLinkRx = new(@"\[([^\]]+)\]\((?:https?|file)://[^\)]+\)", RegexOptions.Compiled);
     private static readonly Regex AssistantFillerRx = new(@"^(好的[，,。!\s]*|没问题[，,。!\s]*|收到[，,。!\s]*|我已经帮你[^\n。，]{0,18}[，,。]\s*|下面我来[^\n。，]{0,18}[，,。]\s*)+", RegexOptions.Compiled);
-    private static readonly Regex SecretTokenRx = new(@"(?i)(AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})", RegexOptions.Compiled);
-    private static readonly Regex SecretAssignRx = new(@"(?im)(x-goog-api-key|gemini[_-]?api[_-]?key|api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*[^\s,;""']+", RegexOptions.Compiled);
+    private static readonly Regex SecretTokenRx = new(@"(?i)(AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9._\-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer\s+[A-Za-z0-9._\-]{12,})", RegexOptions.Compiled);
+    private static readonly Regex SecretAssignRx = new(@"(?im)(x-goog-api-key|authorization|gemini[_-]?api[_-]?key|openai[_-]?api[_-]?key|llm[_-]?api[_-]?key|api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*[^\s,;""']+", RegexOptions.Compiled);
+    private static readonly Regex ThinkBlockRx = new(@"<think>[\s\S]*?</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex WhitespaceRx = new(@"\s+", RegexOptions.Compiled);
 
-    public static bool HasApiKeyConfigured() => !string.IsNullOrWhiteSpace(LoadApiKey());
+    public static bool HasApiKeyConfigured() => ResolveProviderConfig() is not null;
+
+    internal static string ActiveProviderSummary()
+    {
+        var cfg = ResolveProviderConfig();
+        if (cfg is null) return "未配置模型密钥（支持 GEMINI_API_KEY 或 OPENAI_API_KEY / OPENAI_BASE_URL）";
+        if (cfg.Kind == "openai")
+            return cfg.PrimaryModel == cfg.BackgroundModel
+                ? $"OpenAI-compatible · {cfg.PrimaryModel}"
+                : $"OpenAI-compatible · {cfg.PrimaryModel} / {cfg.BackgroundModel}";
+        return "Gemini · gemini-4-hydrogen → gemini-4-neon → gemini-3.5-flash-lite";
+    }
 
     public static PreparedMemoryEvolution PrepareEvolution(
         PendingWorkSummary work,
@@ -202,16 +224,15 @@ internal static class GeminiClient
         Func<bool>? canConsumeApiCall = null,
         Action<int, int>? recordApiSuccess = null, bool automatic = false)
     {
-        var key = LoadApiKey();
-        if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException("未找到 GEMINI_API_KEY。请设置用户环境变量，或放入 %LOCALAPPDATA%\\WhatHaveIDone\\.env 或程序同目录 .env。");
+        var config = ResolveProviderConfig()
+            ?? throw new InvalidOperationException("未找到模型配置。请设置 GEMINI_API_KEY 或 OPENAI_API_KEY / OPENAI_BASE_URL（环境变量或 %LOCALAPPDATA%\\WhatHaveIDone\\.env）。");
 
         if (canConsumeApiCall is not null && !canConsumeApiCall())
             throw new InvalidOperationException("今日 API 调用额度已达上限。");
-        var (patch, model) = await SendWithFallbackAsync<MemoryEvolutionPatch>(
-            key, prepared.Prompt, 0.2, 4096, 3,
+        var (patch, model) = await SendWithProviderAsync<MemoryEvolutionPatch>(
+            config, prepared.Prompt, 0.2, 4096, 3,
             p => p.UpsertTopics is not null && (p.UpsertTopics.Count > 0 || !string.IsNullOrWhiteSpace(p.CurrentFocus)),
-            cancellationToken,automatic?"auto":"manual");
+            cancellationToken, automatic ? "auto" : "manual");
         cancellationToken.ThrowIfCancellationRequested();
         recordApiSuccess?.Invoke(prepared.EstimatedTokens, prepared.EstimatedTokensSaved);
         return new GeminiEvolutionResult(patch, model);
@@ -229,9 +250,8 @@ internal static class GeminiClient
         Func<bool>? canConsumeApiCall = null,
         Action<int>? recordApiSuccess = null)
     {
-        var key = LoadApiKey();
-        if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException("未找到 GEMINI_API_KEY。请设置环境变量或配置于 %LOCALAPPDATA%\\WhatHaveIDone\\.env。");
+        var config = ResolveProviderConfig()
+            ?? throw new InvalidOperationException("未找到模型配置。请设置 GEMINI_API_KEY 或 OPENAI_API_KEY / OPENAI_BASE_URL（环境变量或 %LOCALAPPDATA%\\WhatHaveIDone\\.env）。");
 
         if (canConsumeApiCall is not null && !canConsumeApiCall())
             throw new InvalidOperationException("今日 API 调用次数已达上限。");
@@ -259,8 +279,8 @@ internal static class GeminiClient
 
         var prompt = sb.ToString();
         var estTokens = (int)Math.Ceiling(prompt.Length / 3.1);
-        var (tree, _) = await SendWithFallbackAsync<MindMapAiNode>(
-            key, prompt, 0.35, 2048, 2,
+        var (tree, _) = await SendWithProviderAsync<MindMapAiNode>(
+            config, prompt, 0.35, 2048, 2,
             n => n.Children != null && (!string.IsNullOrWhiteSpace(n.Label) || n.Children.Count > 0),
             cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -270,11 +290,117 @@ internal static class GeminiClient
 
     internal static async Task<DreamEngine.Batch> DreamAsync(string prompt,bool background,CancellationToken token,bool preferences=false)
     {
-        var key=LoadApiKey();
-        if(string.IsNullOrWhiteSpace(key)||prompt.Length>6000) throw new InvalidOperationException("请检查密钥或整理长度");
-        var (batch,_)=await SendWithFallbackAsync<DreamEngine.Batch>(key,prompt,0.15,2000,1,
+        var config=ResolveProviderConfig();
+        if(config is null||prompt.Length>6000) throw new InvalidOperationException("请检查模型密钥配置或整理长度");
+        var (batch,_)=await SendWithProviderAsync<DreamEngine.Batch>(config,prompt,0.15,2000,1,
             b=>b.Suggestions!=null,token,background?"background-dream":preferences?"preference-dream":"dream");
         return batch;
+    }
+
+    internal static Task<(T Result, string Model)> SendWithProviderAsync<T>(
+        LlmProviderConfig config, string prompt, double temperature, int maxOutputTokens, int attempts,
+        Func<T, bool> valid, CancellationToken token, string purpose = "map", HttpClient? transport = null) where T : class =>
+        config.Kind == "openai"
+            ? SendOpenAiCompatibleAsync(config, prompt, temperature, maxOutputTokens, attempts, valid, token, purpose, transport)
+            : SendWithFallbackAsync(config.ApiKey, prompt, temperature, maxOutputTokens, attempts, valid, token, purpose, transport);
+
+    internal static async Task<(T Result, string Model)> SendOpenAiCompatibleAsync<T>(
+        LlmProviderConfig config, string prompt, double temperature, int maxOutputTokens, int attempts,
+        Func<T, bool> valid, CancellationToken token, string purpose = "map", HttpClient? transport = null) where T : class
+    {
+        var model = purpose is "auto" or "background-dream" or "preference-dream"
+            ? config.BackgroundModel
+            : config.PrimaryModel;
+        var budgetModel = (config.IsLocal ? "openai-local:" : "openai:") + model;
+        var errors = new List<string>();
+        var useJsonMode = true;
+
+        for (int attempt = 1; attempt <= Math.Max(1, attempts); attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var payload = BuildOpenAiPayload(model, prompt, temperature, maxOutputTokens, useJsonMode);
+                using var request = new HttpRequestMessage(HttpMethod.Post, config.Endpoint);
+                request.Version = HttpVersion.Version11;
+                if (!string.IsNullOrWhiteSpace(config.ApiKey))
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey);
+                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+
+                var ticket = RequestBudget.Reserve(purpose, prompt.Length, maxOutputTokens, DateTimeOffset.Now, budgetModel, prompt);
+                using var response = await (transport ?? Http).SendAsync(request, token).ConfigureAwait(false);
+                var raw = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                MemoryBudget.Settle(ticket, (int)response.StatusCode, raw);
+                RequestBudget.Report(purpose, (int)response.StatusCode, raw);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    {
+                        var retry = response.Headers.RetryAfter;
+                        RequestBudget.Cooldown(retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow));
+                        throw new InvalidOperationException($"{model} HTTP 429");
+                    }
+                    // Some local / OpenAI-compatible gateways reject response_format=json_object with 400/422; retry once without it.
+                    if (useJsonMode && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
+                    {
+                        useJsonMode = false;
+                        attempt--;
+                        continue;
+                    }
+                    errors.Add($"{model} HTTP {(int)response.StatusCode}");
+                    if ((int)response.StatusCode >= 500 && attempt < attempts)
+                    {
+                        await Task.Delay(800 * attempt, token).ConfigureAwait(false);
+                        continue;
+                    }
+                    throw new InvalidOperationException(string.Join(" | ", errors));
+                }
+
+                var (text, reason) = ExtractOpenAiJsonText(raw);
+                if (string.IsNullOrWhiteSpace(text)) throw new JsonException($"无有效响应 ({reason})");
+                var value = JsonSerializer.Deserialize<T>(text, new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true, AllowTrailingCommas = true
+                });
+                if (value is null || !valid(value)) throw new JsonException("响应结构不完整");
+                return (value, model);
+            }
+            catch (JsonException e)
+            {
+                errors.Add($"{model} {RedactSecrets(e.Message)}");
+                break;
+            }
+            catch (Exception e) when (!token.IsCancellationRequested &&
+                e is HttpRequestException or IOException or OperationCanceledException)
+            {
+                if (attempt == attempts) errors.Add($"{model} {RedactSecrets(e.Message)}");
+                else await Task.Delay(800 * attempt, token).ConfigureAwait(false);
+            }
+        }
+        throw new InvalidOperationException(string.Join(" | ", errors));
+    }
+
+    private static string BuildOpenAiPayload(string model, string prompt, double temperature, int maxOutputTokens, bool includeResponseFormat)
+    {
+        if (includeResponseFormat)
+        {
+            return JsonSerializer.Serialize(new
+            {
+                model,
+                messages = new[] { new { role = "user", content = prompt } },
+                temperature,
+                max_tokens = maxOutputTokens,
+                response_format = new { type = "json_object" }
+            });
+        }
+        return JsonSerializer.Serialize(new
+        {
+            model,
+            messages = new[] { new { role = "user", content = prompt } },
+            temperature,
+            max_tokens = maxOutputTokens
+        });
     }
 
     internal static async Task<(T Result, string Model)> SendWithFallbackAsync<T>(
@@ -381,6 +507,41 @@ internal static class GeminiClient
         return (StripJsonFence(result.ToString()), finishReason);
     }
 
+    internal static (string Text, string FinishReason) ExtractOpenAiJsonText(string responseText)
+    {
+        using var doc = JsonDocument.Parse(responseText);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("choices", out var choices) ||
+            choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0 ||
+            choices[0].ValueKind != JsonValueKind.Object) return ("", "NO_CHOICES");
+
+        var choice = choices[0];
+        var finishReason = choice.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String
+            ? fr.GetString() ?? ""
+            : "";
+
+        if (!choice.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object ||
+            !msg.TryGetProperty("content", out var content))
+            return ("", finishReason);
+
+        var sb = new StringBuilder();
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            sb.Append(content.GetString());
+        }
+        else if (content.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var part in content.EnumerateArray())
+            {
+                if (part.ValueKind == JsonValueKind.Object &&
+                    part.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                    sb.Append(t.GetString());
+            }
+        }
+        var cleaned = ThinkBlockRx.Replace(sb.ToString(), "");
+        return (StripJsonFence(cleaned), finishReason);
+    }
+
     private static string StripJsonFence(string raw)
     {
         var t = raw.Trim();
@@ -410,7 +571,7 @@ internal static class GeminiClient
         var sb = new StringBuilder();
         sb.AppendLine($"【{modeLabel}】仅发送 {included.Count} 个有新增进展的会话片段（共 {messageCount} 条高价值首尾摘要）+ {existingTopics} 个已有话题的分层精简索引。");
         sb.AppendLine($"预计本次发送：约 {chars:N0} 字符（≈ {estTokens:N0} tokens） | 本地过滤与增量游标预计已节省：≈ {estSavedTokens:N0} tokens。");
-        sb.AppendLine("模型自动降级链路：gemini-4-hydrogen → gemini-4-neon → gemini-3.5-flash-lite（仅通过 x-goog-api-key 请求头传参）。\n");
+        sb.AppendLine($"当前模型路由：{ActiveProviderSummary()}（密钥仅通过 HTTP 请求头传递）。\n");
         sb.AppendLine("本次纳入演进的会话增量：");
         foreach (var item in included)
             sb.AppendLine($"• [{item.Session.Source}] {item.Session.LastActivity.LocalDateTime:MM-dd HH:mm} · {(item.IsNewToMemory ? "新会话" : "增量")}（精选 {item.DeltaMessages.Count} 条首尾轮次）");
@@ -469,9 +630,68 @@ internal static class GeminiClient
         return text;
     }
 
-    private static string? LoadApiKey()
+    internal static LlmProviderConfig? ResolveProviderConfig(Func<string, string?>? getSetting = null)
     {
-        var fromEnv = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
+        var read = getSetting ?? LoadSetting;
+        var explicitProvider = (read("LLM_PROVIDER") ?? "").Trim().ToLowerInvariant();
+        var geminiKey = (read("GEMINI_API_KEY") ?? "").Trim();
+        var openAiKey = FirstNonEmpty(read("OPENAI_API_KEY"), read("LLM_API_KEY"));
+        var openAiBaseUrl = FirstNonEmpty(read("OPENAI_BASE_URL"), read("LLM_BASE_URL"));
+        var openAiModel = FirstNonEmpty(read("OPENAI_MODEL"), read("LLM_MODEL"));
+        var openAiBgModel = FirstNonEmpty(read("OPENAI_BACKGROUND_MODEL"), read("LLM_BACKGROUND_MODEL"));
+
+        var hasGemini = !string.IsNullOrWhiteSpace(geminiKey);
+        var isLocal = IsLoopbackBaseUrl(openAiBaseUrl);
+        var hasOpenAi = !string.IsNullOrWhiteSpace(openAiKey) || isLocal;
+
+        LlmProviderConfig BuildOpenAi()
+        {
+            var primary = string.IsNullOrWhiteSpace(openAiModel) ? DefaultOpenAiModel : openAiModel;
+            var background = string.IsNullOrWhiteSpace(openAiBgModel) ? primary : openAiBgModel;
+            var endpoint = NormalizeOpenAiEndpoint(openAiBaseUrl);
+            return new LlmProviderConfig("openai", openAiKey, endpoint, primary, background, isLocal);
+        }
+
+        LlmProviderConfig BuildGemini() =>
+            new("gemini", geminiKey, "https://generativelanguage.googleapis.com/v1beta", Models[0], Models[^1], false);
+
+        if (explicitProvider is "openai" or "openai-compatible")
+            return hasOpenAi ? BuildOpenAi() : null;
+        if (explicitProvider == "gemini")
+            return hasGemini ? BuildGemini() : null;
+
+        if (hasGemini) return BuildGemini();
+        if (hasOpenAi) return BuildOpenAi();
+        return null;
+    }
+
+    internal static string NormalizeOpenAiEndpoint(string? baseUrl)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(baseUrl) ? DefaultOpenAiBaseUrl : baseUrl.Trim().TrimEnd('/');
+        if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            return trimmed;
+        return trimmed + "/chat/completions";
+    }
+
+    internal static bool IsLoopbackBaseUrl(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) return false;
+        return Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri) &&
+               (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string FirstNonEmpty(params string?[] values)
+    {
+        foreach (var v in values)
+        {
+            if (!string.IsNullOrWhiteSpace(v)) return v.Trim();
+        }
+        return "";
+    }
+
+    private static string? LoadSetting(string name)
+    {
+        var fromEnv = Environment.GetEnvironmentVariable(name);
         if (!string.IsNullOrWhiteSpace(fromEnv)) return fromEnv.Trim();
 
         var localDataEnv = Path.Combine(
@@ -480,26 +700,29 @@ internal static class GeminiClient
             ".env");
         var exeEnv = Path.Combine(AppContext.BaseDirectory, ".env");
 
-        var candidateFiles = new[] { localDataEnv, exeEnv, @"D:\量化学习\.env" };
+        var candidateFiles = new[] { localDataEnv, exeEnv };
         foreach (var path in candidateFiles)
         {
-            var found = ReadKeyFromEnvFile(path);
+            var found = ReadKeyFromEnvFile(path, name);
             if (!string.IsNullOrWhiteSpace(found)) return found;
         }
         return null;
     }
 
-    private static string? ReadKeyFromEnvFile(string envPath)
+    private static string? ReadKeyFromEnvFile(string envPath, string keyName)
     {
         if (!File.Exists(envPath)) return null;
         try
         {
+            var prefix = keyName + "=";
             foreach (var line in File.ReadLines(envPath))
             {
                 var trimmed = line.Trim();
-                if (trimmed.StartsWith('#')) continue;
-                if (!trimmed.StartsWith("GEMINI_API_KEY=", StringComparison.Ordinal)) continue;
-                var value = trimmed["GEMINI_API_KEY=".Length..].Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+                if (trimmed.StartsWith("export ", StringComparison.OrdinalIgnoreCase))
+                    trimmed = trimmed["export ".Length..].TrimStart();
+                if (!trimmed.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var value = trimmed[prefix.Length..].Trim();
                 if (value.Length >= 2 && ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
                     value = value[1..^1];
                 return string.IsNullOrWhiteSpace(value) ? null : value;

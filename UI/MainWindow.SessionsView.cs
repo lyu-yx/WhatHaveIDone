@@ -273,8 +273,11 @@ public partial class MainWindow
             return;
         }
 
+        var ids = items.Select(s => s.Id).ToHashSet();
+        var reports = WorkHandoff.Latest(_memory.Work, _memory.Work.Core.Where(r => ids.Contains(r.Session)))
+            .ToDictionary(r => r.SessionId);
         foreach (var session in items)
-            host.Children.Add(MakeRawSessionCard(session));
+            host.Children.Add(MakeRawSessionCard(session, reports.GetValueOrDefault(session.Id)));
     }
 
     private UIElement MakeSectionLabel(string text) =>
@@ -337,7 +340,7 @@ public partial class MainWindow
         return border;
     }
 
-    private Border MakeRawSessionCard(SessionRecord session)
+    private Border MakeRawSessionCard(SessionRecord session, WorkHandoff? report)
     {
         var border = new Border
         {
@@ -394,6 +397,13 @@ public partial class MainWindow
                 e.Handled = true;
             };
             rightControls.Children.Add(folderBtn);
+        }
+
+        if (!session.IsIndexOnly)
+        {
+            var map = TodoButton("导图", () => OpenTaskMap(TaskMap.ForSession(_memory, session)));
+            map.Margin = new Thickness(0, 0, 6, 0);
+            rightControls.Children.Add(map);
         }
 
         rightControls.Children.Add(new TextBlock
@@ -470,6 +480,13 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 3)
         });
 
+        if (report != null)
+        {
+            var summary = ReadText(ShortLine(report.Result, 78), 12.5, "TextSecondary");
+            summary.ToolTip = report.Line;
+            summary.Margin = new Thickness(0, 2, 0, 6);
+            stack.Children.Add(summary);
+        }
         var footer = session.IsIndexOnly
             ? $"归档索引 · {session.LastActivity.LocalDateTime:yyyy-MM-dd HH:mm}"
             : $"{session.UserMessageCount} 轮交互 · {session.LastActivity.LocalDateTime:MM-dd HH:mm}";

@@ -203,8 +203,18 @@ internal static class CageVmSync
             catch { }
         }
 
-        if (Directory.Exists(@"D:\Cage\CageData\state\lima"))
-            return @"D:\Cage\CageData\state\lima";
+        var cageDataDir = Environment.GetEnvironmentVariable("CAGE_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(cageDataDir))
+        {
+            var fromData = Path.Combine(cageDataDir.Trim(), "state", "lima");
+            if (Directory.Exists(fromData)) return fromData;
+        }
+        var cageHome = Environment.GetEnvironmentVariable("CAGE_HOME");
+        if (!string.IsNullOrWhiteSpace(cageHome))
+        {
+            var fromHome = Path.Combine(cageHome.Trim(), "CageData", "state", "lima");
+            if (Directory.Exists(fromHome)) return fromHome;
+        }
 
         return null;
     }
@@ -268,13 +278,13 @@ internal static class CageVmSync
             catch { }
         }
 
-        var candidates = new[]
-        {
-            @"D:\Cage\resources\runtime\openssh\ssh.exe",
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "resources", "runtime", "openssh", "ssh.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "resources", "runtime", "openssh", "ssh.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH", "ssh.exe")
-        };
+        var candidates = new List<string>();
+        var cageHome = Environment.GetEnvironmentVariable("CAGE_HOME");
+        if (!string.IsNullOrWhiteSpace(cageHome))
+            candidates.Add(Path.Combine(cageHome.Trim(), "resources", "runtime", "openssh", "ssh.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cage", "resources", "runtime", "openssh", "ssh.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage", "resources", "runtime", "openssh", "ssh.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH", "ssh.exe"));
 
         return candidates.FirstOrDefault(File.Exists);
     }

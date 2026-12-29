@@ -38,7 +38,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, MindMapEngine.Camera> _cameras = new();
     private readonly DispatcherTimer _scanTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly DispatcherTimer _evolveTimer = new() { Interval = TimeSpan.FromSeconds(6) };
-    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromMilliseconds(1600) };
+    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromMilliseconds(850) };
     private readonly DispatcherTimer _dockHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _slideAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(12) };
     private readonly DispatcherTimer _fsDebounceTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
@@ -445,7 +445,7 @@ public partial class MainWindow : Window
 
     private void ApplyAdaptiveTheme(bool force)
     {
-        double lum = WindowBackdropHelper.SampleAmbientLuminance(this);
+        double lum = _settings.ThemeMode == "Auto" ? WindowBackdropHelper.SampleAmbientLuminance(this) : -1;
         bool useDark = _settings.ThemeMode switch
         {
             "Dark" => true,
@@ -476,7 +476,7 @@ public partial class MainWindow : Window
     private static bool DecideAutoDark(double lum)
     {
         if (lum < 0) return ThemeManager.IsDark;
-        if (lum < 0.48) return true;
+        if (lum < 0.43) return true;
         if (lum > 0.58) return false;
         return ThemeManager.IsDark;
     }
@@ -560,19 +560,18 @@ public partial class MainWindow : Window
             : _memory.AutoSyncsToday >= _settings.DailyCallLimit ? "自动已达限 · 可手动"
             : pending > 0 ? $"变更 {pending}" : $"自动 ≥{_settings.AutoSyncIntervalMinutes} 分钟";
         FooterQuotaText.Text = state;
-        FooterQuotaText.ToolTip = $"今日自动同步 {_memory.AutoSyncsToday}/{_settings.DailyCallLimit} · 手动 {_memory.ManualSyncsToday} 次\n待同步 {pending} · 本地已省约 {_memory.EstimatedTokensSavedToday:N0} tokens\n手动同步不受本地自动额度限制，仍消耗 Gemini 配额";
-        FooterQuotaText.ToolTip += "\n"+MemoryBudget.Label(true);
+        FooterQuotaText.ToolTip = $"今日自动同步 {_memory.AutoSyncsToday}/{_settings.DailyCallLimit} · 手动 {_memory.ManualSyncsToday} 次\n待同步 {pending} · 本地已省约 {_memory.EstimatedTokensSavedToday:N0} tokens\n手动同步也会计入模型用量";
+        FooterQuotaText.ToolTip += $"\n本轮复用 {_pendingWork.ReusedSessions} 个会话 · " + MemoryBudget.Label(true);
         if (!_isUpdating && !_manualPending)
             SyncButtonLabel.Text = "同步";
     }
 
     private void UpdateApiStatusVisual()
     {
-        var hasKey = GeminiClient.HasApiKeyConfigured();
-        _ = CallsToday();
-        ApiStatusText.Text = hasKey
-            ? MemoryBudget.Label()+$" · 今日同步 {_memory.AutoSyncsToday+_memory.ManualSyncsToday} 次"
-            : "尚未检测到 GEMINI_API_KEY，请设置环境变量或配置于 %LOCALAPPDATA%\\WhatHaveIDone\\.env";
+        var provider = GeminiClient.ActiveProviderSummary();
+        ApiStatusText.Text = GeminiClient.HasApiKeyConfigured()
+            ? $"{provider}\n{MemoryBudget.Label()} · 今日同步 {_memory.AutoSyncsToday + _memory.ManualSyncsToday} 次"
+            : "本地交接与导图已可用。可选配置 Gemini 或 OpenAI 兼容接口整理主线。";
     }
 
     private void UpdatePinButtonVisual()

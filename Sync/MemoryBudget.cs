@@ -22,6 +22,8 @@ internal static class MemoryBudget
         "gemini-4-hydrogen" => (1.50m,7.50m),
         "gemini-4-neon" => (3m,15m),
         "gemini-3.5-flash-lite" => (0.30m,2.50m),
+        _ when model.StartsWith("openai-local:",StringComparison.Ordinal) => (0m,0m),
+        _ when model.StartsWith("openai:",StringComparison.Ordinal) => (0.15m,0.60m),
         _=>throw new InvalidOperationException("未知的模型单价，已停止记忆请求")
     };
     internal static decimal Price(string model,int input,int output)
@@ -101,13 +103,26 @@ internal static class MemoryBudget
     public static void Settle(Ticket? ticket,int status,string raw)
     {
         if(ticket==null)return;
-        int total,input;
+        if(status is 400 or 422 && ticket.Model.StartsWith("openai",StringComparison.Ordinal))
+        {
+            lock(Gate)Write(ticket.Path,new(ticket.Id,ticket.Model,ticket.Purpose,ticket.Day,0m,true,0,0,status));
+            return;
+        }
+        int total=0,input=0;
         try
         {
             using var doc=JsonDocument.Parse(raw);
-            var meta=doc.RootElement.GetProperty("usageMetadata");
-            total=meta.GetProperty("totalTokenCount").GetInt32();
-            input=meta.TryGetProperty("promptTokenCount",out var p)?p.GetInt32():0;
+            if(doc.RootElement.TryGetProperty("usageMetadata",out var meta))
+            {
+                total=meta.GetProperty("totalTokenCount").GetInt32();
+                input=meta.TryGetProperty("promptTokenCount",out var p)?p.GetInt32():0;
+            }
+            else if(doc.RootElement.TryGetProperty("usage",out var usage))
+            {
+                input=usage.TryGetProperty("prompt_tokens",out var p)?p.GetInt32():0;
+                if(usage.TryGetProperty("total_tokens",out var t)) total=t.GetInt32();
+                else if(usage.TryGetProperty("completion_tokens",out var c)) total=input+c.GetInt32();
+            }
             if(total<=0||input<0||input>total)return;
         }
         catch(Exception){return;}

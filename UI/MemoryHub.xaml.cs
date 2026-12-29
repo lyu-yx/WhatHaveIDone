@@ -137,7 +137,13 @@ public partial class MemoryHub : Window
         string At(DateTimeOffset? value)=>value?.LocalDateTime.ToString("MM-dd HH:mm:ss")??"—";
         GridLog.ItemsSource=ClientReceipt.Clients.Select(id=>{
             var r=ClientReceipt.Read(folder,id);
-            return new{Name=id,DisplayName=ClientName(id),Event=r?.Status??ClientReceipt.Configuration(id),Checked=At(r?.Checked),Delivered=At(r?.Delivered),Version=r?.Version??"—"};
+            string version = r?.Version ?? "—";
+            return new
+            {
+                Name = id, DisplayName = ClientName(id), Event = r?.Status ?? ClientReceipt.Configuration(id),
+                Checked = At(r?.Checked), Delivered = At(r?.Delivered), Version = version,
+                Detail = r == null ? "未收到运行回执" : $"最近检查 · {r.BuildLabel}\n同步指纹 · {version}"
+            };
         }).ToArray();
     }
     private async void RefreshClick(object sender,RoutedEventArgs e)=>await RefreshHub();

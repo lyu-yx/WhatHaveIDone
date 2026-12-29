@@ -79,8 +79,11 @@ internal static class EvidenceIndex
         }
     }
     public static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string DirectoryHash(string path, string? suffix = null) =>
+        Hash("dir:" + path.TrimEnd('/', '\\').ToUpperInvariant() + suffix);
+
     public static string Project(SessionRecord session) => !string.IsNullOrWhiteSpace(session.WorkingDirectory)
-        ? Hash("dir:"+session.WorkingDirectory.TrimEnd('/','\\').ToUpperInvariant()+(session.Source.Contains("Cage")?Path.GetDirectoryName(session.FilePath):""))
+        ? DirectoryHash(session.WorkingDirectory, session.Source.Contains("Cage") ? Path.GetDirectoryName(session.FilePath) : null)
         : Hash("file:"+session.FilePath);
 
     public static void Update(string file,SessionRecord? session,List<Evidence> delta,bool append)

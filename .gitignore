@@ -20,3 +20,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Local-only regression fixtures and internal scratch plans
+tests/
+docs/plan.md

@@ -94,6 +94,24 @@ internal static class CoreDigest
         return new(title,answer,why??"",x.Intent=="问答研究"?"问答结论":x.State.Contains("核实")?"待核实":"执行结果");
     }
 
+    // A report is useful even if the prompt was just “continue”. Preserve uncertainty.
+    internal static Digest? Report(Instruction row)
+    {
+        if (row.Sources.Length < 2 || row.State == "检索已结束") return null;
+        var text = Clean(row.Outcome);
+        var match = Regex.Match(text,
+            @"^(?:总结|结果|完成情况|交接|工作摘要|summary|result|handoff)\s*[:：]\s*(.+)$",
+            RegexOptions.IgnoreCase);
+        if (!match.Success && !Regex.IsMatch(text,
+            @"^(已完成|已修复|已更新|已提交|已实现|已整理|已生成|已验证|已通过|已推送|未完成|尚未|失败|阻塞|implemented\b|fixed\b|completed\b|blocked\b)",
+            RegexOptions.IgnoreCase)) return null;
+
+        var body = match.Success ? match.Groups[1].Value : text;
+        if (body.Length < 5 || Noise.IsMatch(body) || Technical.IsMatch(body)) return null;
+        var title = Noise.IsMatch(row.Request) ? "会话进展" : Subject(row.Request);
+        return new(title, Short(body, 160), "", "助手报告");
+    }
+
     internal static List<MemoryCard> Build(Workspace work,IEnumerable<Instruction> source)
     {
         var input=source.ToArray();

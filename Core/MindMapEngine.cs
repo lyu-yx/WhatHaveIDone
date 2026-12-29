@@ -25,6 +25,7 @@ internal sealed class MindMapNode
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
     public string Label { get; set; } = "";
     public string Note { get; set; } = "";
+    public string? Agent { get; set; }
     public bool IsChecked { get; set; }
     public bool IsCollapsed { get; set; }
     public List<MindMapNode> Children { get; set; } = new();
@@ -41,6 +42,7 @@ internal sealed class MindMapSheet
 internal sealed class MindMapStore
 {
     public const string AutoWorkspaceSheetId = "__auto_workspace__";
+    public string? SelectedTaskId { get; set; }
     public string ActiveSheetId { get; set; } = AutoWorkspaceSheetId;
     public List<MindMapSheet> Sheets { get; set; } = new();
 }
@@ -88,94 +90,13 @@ internal static class MindMapEngine
         {
             Label = src.Label,
             Note = src.Note,
+            Agent = src.Agent,
             IsChecked = src.IsChecked,
             IsCollapsed = src.IsCollapsed
         };
         foreach (var ch in src.Children)
             copy.Children.Add(CloneNode(ch));
         return copy;
-    }
-
-    /// <summary>
-    /// Zero-token automatic Mind-Map projection of the user's living topics & next steps.
-    /// </summary>
-    public static MindMapSheet BuildAutoWorkspaceSheet(MemoryDocument memory, IReadOnlyList<SessionRecord> sessions)
-    {
-        var root = new MindMapNode
-        {
-            Id = "root-auto",
-            Label = "工作脉络",
-            Note = memory.CurrentFocus
-        };
-
-        foreach(var direction in memory.Work.Directions.Where(d=>!d.Paused).Take(5))
-        {
-            var node=new MindMapNode{Id="dir-"+direction.Id,Label=direction.Name,Note=direction.Goal};
-            foreach(var item in direction.Items.Where(i=>i.State!="已放弃").Take(4))
-                node.Children.Add(new MindMapNode{Id=item.Id,Label=item.Text,Note=item.State,IsChecked=item.State=="已完成"});
-            foreach(var n in memory.Work.Notes.Where(n=>n.DirectionId==direction.Id&&!n.Revoked &&
-                !memory.Work.Notes.Any(x=>x.Replaces==n.Id&&!x.Revoked)).TakeLast(2))
-                node.Children.Add(new MindMapNode{Id=n.Id,Label=n.Kind+" · "+n.Text,Note="依据 "+n.Sources.Length+" 条"});
-            root.Children.Add(node);
-        }
-        if (memory.Topics.Count > 0)
-        {
-            foreach (var t in memory.Topics.OrderByDescending(x => x.LastActivity).Take(5))
-            {
-                var branch = new MindMapNode
-                {
-                    Id = "t-" + t.TopicId,
-                    Label = t.Title,
-                    Note = t.ContextSummary,
-                    IsChecked = t.Status == "已告一段落"
-                };
-                foreach (var goal in t.NextGoals.Take(2))
-                {
-                    branch.Children.Add(new MindMapNode
-                    {
-                        Label = goal,
-                        IsChecked = false
-                    });
-                }
-                foreach (var done in t.DoneItems.Take(2))
-                {
-                    branch.Children.Add(new MindMapNode
-                    {
-                        Label = done,
-                        IsChecked = true
-                    });
-                }
-                root.Children.Add(branch);
-            }
-        }
-        else if(root.Children.Count>0) return new MindMapSheet{Id=MindMapStore.AutoWorkspaceSheetId,Title="全局脉络",Root=root};
-        else if (sessions.Count > 0)
-        {
-            foreach (var g in sessions.Where(s => !s.IsIndexOnly)
-                         .GroupBy(s => !SessionReader.IsNoisyFolderName(s.ProjectName) ? s.ProjectName : s.Source)
-                         .Take(4))
-            {
-                var branch = new MindMapNode { Id = "group-" + g.Key, Label = g.Key };
-                foreach (var s in g.Take(2))
-                    branch.Children.Add(new MindMapNode { Label = s.Title });
-                root.Children.Add(branch);
-            }
-        }
-        else
-        {
-            root.Children.Add(new MindMapNode
-            {
-                Id = "empty-auto", Label = "在上方输入任意想法",
-                Children = { new MindMapNode { Label = "回车即可自动拆解为结构化思维导图" } }
-            });
-        }
-
-        return new MindMapSheet
-        {
-            Id = MindMapStore.AutoWorkspaceSheetId,
-            Title = "全局脉络",
-            Root = root
-        };
     }
 
     // ==================== INTERACTIVE BEZIER MIND-MAP CANVAS ====================
@@ -253,11 +174,12 @@ internal static class MindMapEngine
 
         // Auto-center vertically inside viewport on initial render
         double available = resourceHost.ActualWidth > 0 ? resourceHost.ActualWidth : resourceHost.Width;
-        double initScale = Math.Clamp((double.IsFinite(available) ? available - 70 : 390) / maxRight, 0.72, 1.0);
+        double fitWidth = (double.IsFinite(available) ? available - 70 : 390) / maxRight;
+        double initScale = Math.Clamp(fitWidth, 0.68, 1.0);
         scaleTransform.ScaleX = initScale;
         scaleTransform.ScaleY = initScale;
         translateTransform.X = 16;
-        translateTransform.Y = Math.Max(14, (outerFrame.Height - totalHeight * initScale) * 0.5);
+        translateTransform.Y = Math.Max(30, (outerFrame.Height - totalHeight * initScale) * 0.5);
 
         if (camera is not null)
         {
@@ -378,7 +300,7 @@ internal static class MindMapEngine
             scaleTransform.ScaleX = fit;
             scaleTransform.ScaleY = fit;
             translateTransform.X = 16;
-            translateTransform.Y = Math.Max(14, (outerFrame.Height - totalHeight * fit) * 0.5);
+            translateTransform.Y = Math.Max(30, (outerFrame.Height - totalHeight * fit) * 0.5);
             zoomBadgeText.Text = $"{Math.Round(fit * 100):0}%";
         };
 
@@ -392,7 +314,7 @@ internal static class MindMapEngine
         // Top-left subtle interaction hint
         var hint = new TextBlock
         {
-            Text = isReadOnlyAutoSheet ? "拖拽平移 · 滚轮缩放 · 编辑节点将自动保存为新导图" : "拖拽空白平移 · 双击文字编辑 · 悬停节点可新增或 AI 发散",
+            Text = isReadOnlyAutoSheet ? "本地生成 · 悬停看详情 · 编辑会另存副本" : "拖拽空白平移 · 双击文字编辑 · 悬停节点可新增或 AI 发散",
             FontSize = 11.5,
             Foreground = ThemeManager.GetBrush("TextMutedBrush"),
             Margin = new Thickness(12, 8, 0, 0),
@@ -497,7 +419,7 @@ internal static class MindMapEngine
 
         var card = new Border
         {
-            MaxWidth = depth == 0 ? 150 : depth == 1 ? 158 : 182,
+            MaxWidth = depth == 0 ? 124 : depth == 1 ? 146 : 176,
             CornerRadius = new CornerRadius(depth == 0 ? 12 : 9.5),
             Padding = depth == 0 ? new Thickness(12, 8.5, 11, 8.5) : new Thickness(9.5, 6.5, 8.5, 6.5),
             BorderThickness = new Thickness(depth == 0 ? 1.3 : 1.0),
@@ -519,7 +441,12 @@ internal static class MindMapEngine
         mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // Left check circle on non-root nodes
-        if (depth > 0)
+        if (node.Agent != null)
+        {
+            mainRow.Children.Add(new ClientIcon { Client = node.Agent, Margin = new Thickness(0, 1, 6, 0),
+                VerticalAlignment = VerticalAlignment.Top, ToolTip = node.Agent });
+        }
+        else if (depth > 0)
         {
             var checkCircle = new Border
             {

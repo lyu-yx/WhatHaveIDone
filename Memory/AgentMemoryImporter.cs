@@ -262,9 +262,9 @@ internal static class AgentMemoryImporter
     internal static string InferCategory(NativeRule rule)
     {
         var probe = rule.Title + " " + rule.Text;
-        if (Regex.IsMatch(probe, @"Google Drive|Colab|GPU|TPU|GCP|Credit|Gemini API|算力|云端|密钥|x-goog-api-key", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(probe, @"cloud|storage|gpu|compute|docker|ssh|api|cli|mcp|算力|云端|存储|部署|环境|工具", RegexOptions.IgnoreCase))
             return "工具与算力";
-        if (Regex.IsMatch(probe, @"写作|回复|语气|语言|风格|phrasing|flavor|punctuation|wording|AI\s*味|中文|周报", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(probe, @"写作|回复|语气|语言|风格|writing|style|tone|format|summary|中文|英文", RegexOptions.IgnoreCase))
             return "沟通偏好";
         if (Regex.IsMatch(probe, @"编码|代码|编程|git|test|build|架构|重构", RegexOptions.IgnoreCase))
             return "编码风格";

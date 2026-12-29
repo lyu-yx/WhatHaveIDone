@@ -18,56 +18,11 @@ internal static partial class DreamEngine
 
     private static bool Chinese(string text)=>Regex.IsMatch(text,@"[\u4e00-\u9fff]");
 
-    // Offline labels describe the subject only. Never reconstruct a rule from a filename.
-    internal static string LocalLabel(string title,string body)
-    {
-        if(Chinese(title))return title;
-        var key=title.ToLowerInvariant().Replace('-',' ');
-        if(key.Contains("google drive"))return "文件与数据存储";
-        if(key.Contains("colab"))return "训练与计算资源";
-        if(key.Contains("cloud credit"))return "云端调用与费用";
-        if(key.Contains("publisher"))return "参考文献出版信息";
-        if(key.Contains("working copy"))return "当前工作副本";
-        if(key.Contains("review first"))return "修改前审阅";
-        if(key.Contains("minimal"))return "最小化改写";
-        if(key.Contains("punctuation"))return "标点与段落小结";
-        if(key.Contains("explanations"))return "说明与限定条件";
-        if(key.Contains("analysis"))return "分析结果的写法";
-        if(key.Contains("phrasing"))return "中文措辞";
-        if(key.Contains("sync"))return "副本同步";
-        if(key.Contains("sources"))return "源文件位置";
-        if(key.Contains("build")||key.Contains("compile"))return "编译方式";
-        if(key.Contains("no ai flavor"))return "学术表达";
-        if(key.Contains("style")||key.Contains("writing"))return "写作风格";
-        return title;
-    }
+    // Offline labels preserve each user's own rule title without hardcoded personal templates.
+    internal static string LocalLabel(string title,string body) => title;
 
-    // A short topic description when translation is off. No inferred commands or version numbers.
-    internal static string? OfflineDescription(string title,string body)
-    {
-        if(Chinese(title)||!Regex.IsMatch(body,@"[a-zA-Z]{3,}\s+[a-zA-Z]{2,}"))return null;
-        var label=LocalLabel(title,body);
-        return label switch
-        {
-            "文件与数据存储"=>"数据集、模型与交付文件在 Google Drive 中的存放方式。",
-            "训练与计算资源"=>"Google Colab 的 GPU、TPU 选择与使用方式。",
-            "云端调用与费用"=>"Google Cloud 额度与模型调用费用的使用偏好。",
-            "参考文献出版信息"=>"参考文献中出版社名称的写法和一致性。",
-            "当前工作副本"=>"编辑和编译时应使用的版本，以及旧版的用途。",
-            "修改前审阅"=>"需要先看草稿时，何时可以修改原文件。",
-            "最小化改写"=>"修改措辞时应保留的句式和上下文。",
-            "标点与段落小结"=>"正文的标点用法和段落总结方式。",
-            "说明与限定条件"=>"结果解释与多余限定语的取舍。",
-            "分析结果的写法"=>"定量分析、消融实验与补充说明的表达方式。",
-            "中文措辞"=>"中文学术表达中需要避免的措辞。",
-            "副本同步"=>"版本间的同步范围与更新时机。",
-            "源文件位置"=>"各章节对应的源文件和检索位置。",
-            "编译方式"=>"项目的构建过程与相关文件。",
-            "学术表达"=>"减少模板化措辞与不必要的辩解。",
-            "写作风格"=>"正文的语气、用词与句式偏好。",
-            _=>null
-        };
-    }
+    // Without cloud summarization, callers fall back directly to the user's own rule text.
+    internal static string? OfflineDescription(string title,string body) => null;
 
     internal static IEnumerable<SummaryInput> SummaryInputs(Workspace w)
     {

@@ -25,6 +25,65 @@ public partial class MainWindow
 {
     // ==================== INTERACTIVE IDEA MIND-MAP PAGE ====================
 
+    private int _turnLimit = 6;
+    private bool _choosingTask;
+
+    private void OpenTaskMap(string id)
+    {
+        _turnLimit = 6;
+        _choosingTask = false;
+        _mindMaps.ActiveSheetId = MindMapStore.AutoWorkspaceSheetId;
+        _mindMaps.SelectedTaskId = id;
+        MindMapEngine.Save(DataDir, _mindMaps);
+        if (TabMindMap.IsChecked == true) RenderCurrentTab();
+        else TabMindMap.IsChecked = true;
+    }
+
+    private void AddTaskSelector(List<TaskMap> choices, TaskMap current)
+    {
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+        var choose = TodoButton(_choosingTask ? "收起" : "切换任务 ▾", () =>
+        {
+            _choosingTask = !_choosingTask;
+            RenderCurrentTab(false);
+        });
+        DockPanel.SetDock(choose, Dock.Right);
+        header.Children.Add(choose);
+        var label = ReadText(current.Title, 14, "TextPrimary", true);
+        label.ToolTip = current.Title;
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        header.Children.Add(label);
+        ContentHost.Children.Add(header);
+        if (!_choosingTask) return;
+
+        var filter = new TextBox { Padding = new Thickness(8, 5, 8, 5), Background = Ink("DialogFieldBg"),
+            Foreground = Ink("TextPrimary"), CaretBrush = Ink("Accent"), BorderBrush = Ink("Divider"),
+            ToolTip = "按任务或会话标题搜索" };
+        var list = new StackPanel();
+        void Search()
+        {
+            list.Children.Clear();
+            var matches = choices.Where(t => t.Title.Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase));
+            foreach (var task in matches.Take(40))
+            {
+                string kind = task.Topic != null ? "话题" : task.Direction != null ? "方向" : "会话";
+                var text = ReadText($"{kind}   {ShortLine(task.Title, 34)}", 13, task == current ? "Accent" : "TextPrimary");
+                var entry = ReadButton(text, () => OpenTaskMap(task.Id), new Thickness(6));
+                entry.ToolTip = task.Title;
+                list.Children.Add(entry);
+            }
+            if (list.Children.Count == 0) list.Children.Add(MakeSectionLabel("没有匹配的任务"));
+        }
+        filter.TextChanged += (_, _) => Search();
+        filter.Loaded += (_, _) => filter.Focus();
+        ContentHost.Children.Add(MakeSectionLabel("搜索任务或会话 · 最多显示 40 项"));
+        ContentHost.Children.Add(filter);
+        ContentHost.Children.Add(new ScrollViewer { Content = list, MaxHeight = 190,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 4, 0, 10) });
+        Search();
+    }
+
     private void RenderMindMapView(bool animateGraph = false)
     {
         var sheetBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -33,7 +92,7 @@ public partial class MainWindow
                             || !_mindMaps.Sheets.Any(s => s.Id == _mindMaps.ActiveSheetId);
         if (isAutoActive) _mindMaps.ActiveSheetId = MindMapStore.AutoWorkspaceSheetId;
 
-        sheetBar.Children.Add(MakeSheetTabPill("全局脉络", MindMapStore.AutoWorkspaceSheetId, isAutoActive));
+        sheetBar.Children.Add(MakeSheetTabPill("任务导图", MindMapStore.AutoWorkspaceSheetId, isAutoActive));
 
         foreach (var s in _mindMaps.Sheets.OrderByDescending(x => x.UpdatedAt))
         {
@@ -96,94 +155,46 @@ public partial class MainWindow
 
         ContentHost.Children.Add(sheetBar);
 
-        var inputCard = new Border
-        {
-            Background = ThemeManager.GetBrush("CardBgBrush"),
-            BorderBrush = (Brush)FindResource("CardBorderBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10.5),
-            Padding = new Thickness(10, 6, 7, 6),
-            Margin = new Thickness(0, 0, 0, 9)
-        };
-
-        var inputGrid = new Grid();
-        inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var placeholder = new TextBlock
-        {
-            Text = "输入想法，按回车生成思维导图…",
-            FontSize = 11.8,
-            Foreground = ThemeManager.GetBrush("TextMutedBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            Visibility = string.IsNullOrEmpty(_mindMapIdeaDraft) ? Visibility.Visible : Visibility.Collapsed
-        };
-
-        var ideaBox = new TextBox
-        {
-            Text = _mindMapIdeaDraft,
-            Background = Brushes.Transparent,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            CaretBrush = (Brush)FindResource("AccentBrush"),
-            BorderThickness = new Thickness(0),
-            FontSize = 12.2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        ideaBox.TextChanged += (_, _) =>
-        {
-            _mindMapIdeaDraft = ideaBox.Text;
-            placeholder.Visibility = string.IsNullOrEmpty(ideaBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        };
-
-        var generateBtn = new Button
-        {
-            Content = _isGeneratingMindMap ? "梳理中…" : "✦ 梳理",
-            Style = (Style)FindResource("PrimaryPillButtonStyle"),
-            Padding = new Thickness(11, 4.5, 11, 4.5),
-            FontSize = 11.5,
-            IsEnabled = !_isGeneratingMindMap
-        };
-
-        async Task SubmitIdeaAsync()
-        {
-            var idea = ideaBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(idea) || _isGeneratingMindMap) return;
-            await BuildAiMindMapFromInputAsync(idea);
-        }
-
-        generateBtn.Click += async (_, _) => await SubmitIdeaAsync();
-        ideaBox.KeyDown += async (_, e) =>
-        {
-            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
-            {
-                e.Handled = true;
-                await SubmitIdeaAsync();
-            }
-        };
-
-        Grid.SetColumn(placeholder, 0);
-        Grid.SetColumn(ideaBox, 0);
-        Grid.SetColumn(generateBtn, 1);
-        inputGrid.Children.Add(placeholder);
-        inputGrid.Children.Add(ideaBox);
-        inputGrid.Children.Add(generateBtn);
-        inputCard.Child = inputGrid;
-        ContentHost.Children.Add(inputCard);
-
-        var activeSheet = isAutoActive
-            ? MindMapEngine.BuildAutoWorkspaceSheet(_memory, _sessions)
-            : _mindMaps.Sheets.First(s => s.Id == _mindMaps.ActiveSheetId);
-
-        string cameraKey = activeSheet.Id;
+        MindMapSheet activeSheet;
         if (isAutoActive)
         {
-            activeSheet.Root.IsCollapsed = _autoFolded.Contains(activeSheet.Root.Id);
-            foreach (var branch in activeSheet.Root.Children)
-                branch.IsCollapsed = _autoFolded.Contains(branch.Id);
+            var choices = TaskMap.Choices(_memory, _sessions);
+            var task = choices.FirstOrDefault(t => t.Id == _mindMaps.SelectedTaskId) ?? choices.FirstOrDefault();
+            if (task == null)
+            {
+                ContentHost.Children.Add(MakeGlassCard("等待第一条任务", "扫描到会话后会自动生成导图，也可以新建手工导图。", false));
+                return;
+            }
+            _mindMaps.SelectedTaskId = task.Id;
+            AddTaskSelector(choices, task);
+            activeSheet = task.Build(_memory.Work, _turnLimit);
+            if (_memory.Work.Core.Count(r => task.Sessions.Contains(r.Session) &&
+                !r.Sources.Any(_memory.Work.Forgotten.Contains)) > 6)
+            {
+                var expand = TodoButton(_turnLimit == 6 ? "展开更早指令" : "仅看最近 6 轮", () =>
+                {
+                    _turnLimit = _turnLimit == 6 ? 60 : 6;
+                    _cameras.Remove(task.Id);
+                    RenderCurrentTab(false);
+                });
+                expand.HorizontalAlignment = HorizontalAlignment.Left;
+                ContentHost.Children.Add(expand);
+            }
+            void ApplyFold(MindMapNode node)
+            {
+                node.IsCollapsed = _autoFolded.Contains(node.Id);
+                foreach (var child in node.Children) ApplyFold(child);
+            }
+            ApplyFold(activeSheet.Root);
         }
-        double canvasHeight = Math.Max(270, (ActualHeight > 0 ? ActualHeight : Height) - 302);
+        else
+        {
+            activeSheet = _mindMaps.Sheets.First(s => s.Id == _mindMaps.ActiveSheetId);
+            AddIdeaInput();
+        }
+
+        string cameraKey = activeSheet.Id;
+        double canvasHeight = Math.Max(270, (ActualHeight > 0 ? ActualHeight : Height) - 304);
         var focusNodeId = _mindMapFocusEditNodeId;
         _mindMapFocusEditNodeId = null;
 
@@ -282,6 +293,86 @@ public partial class MainWindow
         ContentHost.Children.Add(viewport);
     }
 
+    private void AddIdeaInput()
+    {
+        var inputCard = new Border
+        {
+            Background = ThemeManager.GetBrush("CardBgBrush"),
+            BorderBrush = (Brush)FindResource("CardBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10.5),
+            Padding = new Thickness(10, 6, 7, 6),
+            Margin = new Thickness(0, 0, 0, 9)
+        };
+
+        var inputGrid = new Grid();
+        inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var placeholder = new TextBlock
+        {
+            Text = "输入想法，使用模型生成新导图…",
+            FontSize = 11.8,
+            Foreground = ThemeManager.GetBrush("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Visibility = string.IsNullOrEmpty(_mindMapIdeaDraft) ? Visibility.Visible : Visibility.Collapsed
+        };
+
+        var ideaBox = new TextBox
+        {
+            Text = _mindMapIdeaDraft,
+            Background = Brushes.Transparent,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            CaretBrush = (Brush)FindResource("AccentBrush"),
+            BorderThickness = new Thickness(0),
+            FontSize = 12.2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        ideaBox.TextChanged += (_, _) =>
+        {
+            _mindMapIdeaDraft = ideaBox.Text;
+            placeholder.Visibility = string.IsNullOrEmpty(ideaBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        };
+
+        var generateBtn = new Button
+        {
+            Content = _isGeneratingMindMap ? "梳理中…" : "✦ 梳理",
+            Style = (Style)FindResource("PrimaryPillButtonStyle"),
+            Padding = new Thickness(11, 4.5, 11, 4.5),
+            FontSize = 11.5,
+            IsEnabled = !_isGeneratingMindMap
+        };
+
+        async Task SubmitIdeaAsync()
+        {
+            var idea = ideaBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(idea) || _isGeneratingMindMap) return;
+            await BuildAiMindMapFromInputAsync(idea);
+        }
+
+        generateBtn.Click += async (_, _) => await SubmitIdeaAsync();
+        ideaBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+            {
+                e.Handled = true;
+                await SubmitIdeaAsync();
+            }
+        };
+
+        Grid.SetColumn(placeholder, 0);
+        Grid.SetColumn(ideaBox, 0);
+        Grid.SetColumn(generateBtn, 1);
+        inputGrid.Children.Add(placeholder);
+        inputGrid.Children.Add(ideaBox);
+        inputGrid.Children.Add(generateBtn);
+        inputCard.Child = inputGrid;
+        ContentHost.Children.Add(inputCard);
+
+    }
+
     private Button MakeSheetTabPill(string title, string sheetId, bool active)
     {
         var btn = new Button
@@ -296,6 +387,7 @@ public partial class MainWindow
         };
         btn.Click += (_, _) =>
         {
+            _choosingTask = false;
             _mindMaps.ActiveSheetId = sheetId;
             MindMapEngine.Save(DataDir, _mindMaps);
             RenderCurrentTab(animateFade: true);
@@ -303,64 +395,31 @@ public partial class MainWindow
         return btn;
     }
 
-    private MindMapSheet CloneAutoSheetAndFindNode(MindMapSheet autoSheet, MindMapNode target, out MindMapNode mappedTarget)
+    private MindMapSheet CloneAutoSheetAndFindNode(MindMapSheet sheet, MindMapNode node, out MindMapNode copy)
+        => CloneAutoSheetAndFindPair(sheet, sheet.Root, node, out _, out copy);
+
+    private MindMapSheet CloneAutoSheetAndFindPair(MindMapSheet original, MindMapNode parent, MindMapNode node,
+        out MindMapNode parentCopy, out MindMapNode nodeCopy)
     {
-        MindMapNode? found = null;
-        MindMapNode CloneTrack(MindMapNode src)
+        var clones = new Dictionary<MindMapNode, MindMapNode>();
+        MindMapNode Copy(MindMapNode source)
         {
-            var c = new MindMapNode
+            var copy = new MindMapNode
             {
-                Label = src.Label,
-                Note = src.Note,
-                IsChecked = src.IsChecked,
-                IsCollapsed = src.IsCollapsed
+                Label = source.Label, Note = source.Note, Agent = source.Agent,
+                IsChecked = source.IsChecked, IsCollapsed = source.IsCollapsed,
+                Children = source.Children.Select(Copy).ToList()
             };
-            if (ReferenceEquals(src, target)) found = c;
-            foreach (var ch in src.Children)
-                c.Children.Add(CloneTrack(ch));
-            return c;
+            clones[source] = copy;
+            return copy;
         }
 
-        var root = CloneTrack(autoSheet.Root);
-        var sheet = new MindMapSheet { Title = "脉络梳理", UpdatedAt = DateTimeOffset.Now, Root = root };
-        if (_cameras.TryGetValue(autoSheet.Id, out var view)) _cameras[sheet.Id] = view;
+        var sheet = new MindMapSheet { Title = ShortLine(original.Title, 10) + " · 副本", Root = Copy(original.Root) };
+        if (_cameras.TryGetValue(original.Id, out var view)) _cameras[sheet.Id] = view;
         _mindMaps.Sheets.Insert(0, sheet);
         _mindMaps.ActiveSheetId = sheet.Id;
-        mappedTarget = found ?? root;
-        return sheet;
-    }
-
-    private MindMapSheet CloneAutoSheetAndFindPair(
-        MindMapSheet autoSheet,
-        MindMapNode targetParent,
-        MindMapNode targetChild,
-        out MindMapNode mappedParent,
-        out MindMapNode mappedChild)
-    {
-        MindMapNode? fp = null, fc = null;
-        MindMapNode CloneTrack(MindMapNode src)
-        {
-            var c = new MindMapNode
-            {
-                Label = src.Label,
-                Note = src.Note,
-                IsChecked = src.IsChecked,
-                IsCollapsed = src.IsCollapsed
-            };
-            if (ReferenceEquals(src, targetParent)) fp = c;
-            if (ReferenceEquals(src, targetChild)) fc = c;
-            foreach (var ch in src.Children)
-                c.Children.Add(CloneTrack(ch));
-            return c;
-        }
-
-        var root = CloneTrack(autoSheet.Root);
-        var sheet = new MindMapSheet { Title = "脉络梳理", UpdatedAt = DateTimeOffset.Now, Root = root };
-        if (_cameras.TryGetValue(autoSheet.Id, out var view)) _cameras[sheet.Id] = view;
-        _mindMaps.Sheets.Insert(0, sheet);
-        _mindMaps.ActiveSheetId = sheet.Id;
-        mappedParent = fp ?? root;
-        mappedChild = fc ?? root;
+        parentCopy = clones[parent];
+        nodeCopy = clones[node];
         return sheet;
     }
 
@@ -372,7 +431,7 @@ public partial class MainWindow
 
         try
         {
-            var contextHint = _memory.CurrentFocus;
+            var contextHint = _mindMaps.Sheets.FirstOrDefault(s => s.Id == _mindMaps.ActiveSheetId)?.Root.Label ?? "";
             var aiTree = await GeminiClient.GenerateMindMapTreeAsync(
                 idea,
                 contextHint,

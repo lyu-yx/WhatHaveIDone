@@ -56,7 +56,7 @@ internal static class SceneSyncEngine
         return owners.Length>0 && owners.All(t=>t.ArchivedAt <= now.AddDays(-14));
     }
 
-    internal static string Brief(MemoryDocument m, Direction d, bool local, string? cwd=null)
+    internal static string Brief(MemoryDocument m, Direction d, bool local, string? cwd=null, bool includeHistory=true)
     {
         var w = m.Work;
         // Grouped cards are a projection. The physical copy remains the MCP boundary.
@@ -93,10 +93,17 @@ internal static class SceneSyncEngine
             foreach (var item in d.Items.Where(x=>x.State is not ("已完成" or "已放弃")))
                 b.AppendLine(item.State+" · "+item.Text);
         }
-        var sessions=local?ProjectScope.UniqueSessions(w,d):ProjectScope.ScopedSessions(w,d,cwd);
-        foreach (var card in CoreDigest.SelectForBrief(w,w.Core.Where(x=>sessions.Contains(x.Session) && x.Agent!="本人"),limit:3))
-            b.AppendLine(CoreDigest.FormatBriefLine(card));
-        foreach(var id in sessions.Take(5))b.AppendLine("会话 · "+id);
+        if (includeHistory)
+        {
+            var sessions = local ? ProjectScope.UniqueSessions(w,d) : ProjectScope.ScopedSessions(w,d,cwd);
+            var recent = WorkHandoff.ForProject(w, d, cwd);
+            foreach (var item in recent) b.AppendLine($"{item.Line} ({item.SessionId})");
+            var older = w.Core.Where(x => sessions.Contains(x.Session) && x.Agent != "本人"
+                && !recent.Any(r => r.SessionId == x.Session));
+            foreach (var card in CoreDigest.SelectForBrief(w, older, limit: 3))
+                b.AppendLine(CoreDigest.FormatBriefLine(card));
+            foreach (var id in sessions.Order(StringComparer.Ordinal).Take(5)) b.AppendLine("会话 · " + id);
+        }
         var text = DisclosureFilter.Clean(b.ToString());
         if (d.CurrentCopy!=null && facts.Any(f=>f.Path==d.CurrentCopy) &&
             (local || (root!=null && root==ProjectGroups.RootFor(d,d.CurrentCopy))))

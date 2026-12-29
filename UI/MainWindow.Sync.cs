@@ -34,6 +34,7 @@ public partial class MainWindow
         return list.ToArray();
     }
 
+    private DateTime? _lastLocalScan;
     private Task<bool>? _scan;
     private readonly Dictionary<string,WeakReference<Transcript>> _indexedCore=new(StringComparer.OrdinalIgnoreCase);
     private bool _manualPending;
@@ -68,11 +69,17 @@ public partial class MainWindow
                 if(!_isModalDialogOpen)
                 {
                     coreUpdated=CoreMemory.Merge(_memory,extracted);
+                    if (coreUpdated)
+                    {
+                        SceneSyncEngine.Sync(_memory);
+                        ProjectScope.RefreshRoots(_memory.Work, result.Sessions);
+                    }
                     if(!coreUpdated||SaveMemory())foreach(var t in changedSources)_indexedCore[t.File]=new(t);
                 }
             }
             if (!_store.ReadOnly && !_isModalDialogOpen && SceneSyncEngine.Sync(_memory))
                 coreUpdated = SaveMemory();
+            _lastLocalScan = DateTime.Now;
             _sessions = result.Sessions.ToList();
             _agentStatuses = result.AgentStatuses.ToList();
             if (_liveSources && !_store.ReadOnly && !_isModalDialogOpen && DateTime.UtcNow >= _nextNativeCheck)
@@ -98,7 +105,10 @@ public partial class MainWindow
                     : $"已连接 {_agentStatuses.Count(a => a.IsDetected)}/3 Agent · {_sessions.Count} 个会话";
             }
 
-            if (TabSessions.IsChecked == true) RenderSessionListItems();
+            if (TabMindMap.IsChecked == true && _mindMaps.ActiveSheetId == MindMapStore.AutoWorkspaceSheetId
+                && !_choosingTask && Keyboard.FocusedElement is not TextBox && (coreUpdated || result.Changes.Count > 0))
+                RenderCurrentTab(false);
+            else if (TabSessions.IsChecked == true) RenderSessionListItems();
             else if ((TabFocus.IsChecked == true && (_memory.Topics.Count == 0||coreUpdated)) || (TabCoreMemory.IsChecked==true && coreUpdated))
                 RenderCurrentTab(animateFade: false);
 
@@ -170,29 +180,21 @@ public partial class MainWindow
             FooterStatusText.Text = "暂未发现本机会话";
             return;
         }
-        bool isBroadRescan = false;
-        var work = MemoryEngine.AnalyzePendingWork(_sessions, _memory, scopeWindow, forceReanalyze: false);
-
+        var work = scopeWindow == null ? _pendingWork : MemoryEngine.AnalyzePendingWork(_sessions, _memory, scopeWindow);
         if (work.Items.Count == 0)
         {
-            if (automatic) return;
-
-            isBroadRescan = scopeWindow is null;
-            work = MemoryEngine.AnalyzePendingWork(_sessions, _memory, scopeWindow, forceReanalyze: true);
-            if (work.Items.Count == 0)
-            {
-                FooterStatusText.Text = "当前话题已是最新精简状态";
-                return;
-            }
+            if (!automatic) FooterStatusText.Text = work.ReusedSessions > 0
+                ? $"已复用 {work.ReusedSessions} 个会话的结论，无需调用主线模型"
+                : "没有需要整理的新回复";
+            return;
         }
-
-        var modeLabel = scopeLabel ?? (work.IsInitialBootstrap
-            ? "首次建立主线记忆"
-            : isBroadRescan
-                ? "60天广度同步与合并"
-                : automatic
-                    ? "后台自动同步与合并"
-                    : "增量同步与合并");
+        if (!GeminiClient.HasApiKeyConfigured())
+        {
+            FooterStatusText.Text = "本地扫描完成 · 任务导图可用，尚未配置整理模型";
+            return;
+        }
+        var modeLabel = scopeLabel ?? (work.IsInitialBootstrap ? "首次建立主线记忆"
+            : automatic ? "后台自动同步与合并" : "增量同步与合并");
 
         var prepared = GeminiClient.PrepareEvolution(work, _memory, modeLabel);
         if (prepared.SessionCount == 0)
@@ -201,8 +203,11 @@ public partial class MainWindow
             return;
         }
 
-        if (automatic && string.Equals(prepared.InputHash, _memory.LastInputHash, StringComparison.Ordinal))
+        if (string.Equals(prepared.InputHash, _memory.LastInputHash, StringComparison.Ordinal))
+        {
+            if (!automatic) FooterStatusText.Text = "内容没有变化，已跳过重复请求";
             return;
+        }
 
         if (!automatic && _settings.ConfirmBeforeManualSync)
         {
@@ -300,7 +305,7 @@ public partial class MainWindow
             }
             catch { }
             FooterStatusText.Text = safeMsg.Contains("HTTP 429", StringComparison.Ordinal)
-                ? "Gemini 限流或配额不足（429），请稍后再试"
+                ? "整理模型限流或配额不足（429），请稍后再试"
                 : automatic ? $"后台同步稍后重试：{safeMsg}" : $"同步未完成：{safeMsg}";
             RenderCurrentTab(animateFade: false);
         }
