@@ -17,6 +17,7 @@ public partial class MainWindow
     private bool _personalPage;
     private bool _handoffPage;
     private string? _selectedScene;
+    private readonly HashSet<string> _evidenceOpen = [];
     private readonly HashSet<string> _fullRules = [];
 
     private static Brush Ink(string key) => ThemeManager.GetBrush(key+"Brush");
@@ -73,10 +74,15 @@ public partial class MainWindow
             Padding=new Thickness(7,1.5,7,1.5),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(7,0,0,0),Child=label};
     }
 
-    private UIElement RuleRow(string id,string title,string body,string source,bool divider,string? hash=null)
+    private UIElement RuleRow(RuleRef rule, string owner, bool locked, bool allowGlobal,
+        string title,string body,string source,bool divider,string? hash=null,string[]? evidence=null)
     {
         var panel=new StackPanel();
         var head=new DockPanel();
+        var id=rule.Id;
+        var grip = ReadText(locked ? "锁" : "⠿", 14, "TextMuted");
+        grip.Margin = new Thickness(0,0,7,0);
+        head.Children.Add(grip);
         var summary=_memory.Work.ChineseSummaries.GetValueOrDefault(DreamEngine.SummaryKey(title,body,hash));
         var display=summary?.Title??DreamEngine.LocalLabel(title,body);
         var label=ReadText(Plain(display),13.8,"TextPrimary",true);
@@ -92,11 +98,15 @@ public partial class MainWindow
         }
         head.Children.Add(label);
         panel.Children.Add(head);
-        var plain=summary?.Summary??DreamEngine.OfflineDescription(title,body)??Plain(body);
+        var plain=Regex.IsMatch(body,@"[\u4e00-\u9fff]") && body.Length<=500
+            ? body.Trim() : summary?.Summary??DreamEngine.OfflineDescription(title,body)??Plain(body);
+        var original=plain;
+        plain=Milestone.Brief(Regex.Split(plain,@"(?:^|\n)(?:示例|参考示例|例子)")[0].Trim(),100);
+        if(plain.Length==0)plain=Milestone.Brief(original);
         var content=ReadText(plain,13,"TextSecondary");
         content.Margin=new Thickness(0,3,0,0);
         content.TextTrimming=TextTrimming.CharacterEllipsis;
-        content.MaxHeight=content.LineHeight*2;
+        content.MaxHeight=content.LineHeight*3;
         var more=ReadText("展开全文",11.5,"Accent");
         more.Visibility=Visibility.Collapsed;
         var row=new StackPanel();
@@ -124,7 +134,7 @@ public partial class MainWindow
                 test.Measure(new Size(content.ActualWidth,double.PositiveInfinity));
                 var titleTest=ReadText(label.Text,13.8,"TextPrimary",true);
                 titleTest.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-                var overflow=summary!=null || plain!=Plain(body) || test.DesiredSize.Height>content.MaxHeight+.5 || titleTest.DesiredSize.Width>label.ActualWidth+1;
+                var overflow=summary!=null || original!=plain || plain!=Plain(body) || test.DesiredSize.Height>content.MaxHeight+.5 || titleTest.DesiredSize.Width>label.ActualWidth+1;
                 more.Visibility=overflow?Visibility.Visible:Visibility.Collapsed;
                 toggle.IsHitTestVisible=toggle.Focusable=overflow;
             }
@@ -132,24 +142,98 @@ public partial class MainWindow
             label.SizeChanged+=(_,_)=>MeasurePreview();
         }
         panel.Children.Add(toggle);
-        return new Border {Child=panel,BorderBrush=Ink("MemoryLine"),BorderThickness=new Thickness(0,divider?1:0,0,0),
+        if (evidence is { Length: > 0 })
+        {
+            var ids = evidence.ToHashSet();
+            var matches = _memory.Work.Core.Where(x => x.Sources.Any(ids.Contains)
+                && !x.Sources.Any(_memory.Work.Forgotten.Contains))
+                .OrderByDescending(x => x.When).DistinctBy(x => x.Session).ToArray();
+            if (matches.Length > 0)
+            {
+                bool expanded = _evidenceOpen.Contains(id);
+                var link = ReadButton((expanded ? "收起依据" : "查看依据") + $" · {matches.Length} 个会话", () =>
+                {
+                    if (!_evidenceOpen.Add(id)) _evidenceOpen.Remove(id);
+                    RenderCurrentTab(false);
+                }, new Thickness(3,4,3,4));
+                link.Foreground = Ink("Accent");
+                link.FontSize = 11.5;
+                link.HorizontalAlignment = HorizontalAlignment.Left;
+                panel.Children.Add(link);
+                if (expanded)
+                    foreach (var item in matches.Take(5))
+                    {
+                        var quote = ReadText($"{item.Agent}  ·  {item.When.LocalDateTime:MM-dd}    {DisclosureFilter.Clean(item.PreferenceExcerpt ?? item.Request)}",12,"TextSecondary");
+                        quote.ToolTip=item.Session;
+                        quote.Margin=new Thickness(8,3,0,4);
+                        panel.Children.Add(quote);
+                    }
+            }
+        }
+        var versions=rule.Kind==RuleKind.Personal
+            ? _memory.Work.Preferences.FirstOrDefault(x=>x.Id==id)?.Versions
+            : _memory.Work.Facts.FirstOrDefault(x=>x.OriginKey==id)?.Versions;
+        if(versions is {Length:>0})
+        {
+            var last=versions[^1];
+            var originalWork=_memory.Work;
+            var historyKey="revision:"+id;
+            bool open=_evidenceOpen.Contains(historyKey);
+            panel.Children.Add(ReadButton(open?"收起修订记录":$"修订记录 · {versions.Length}",()=>{
+                if(!_evidenceOpen.Add(historyKey))_evidenceOpen.Remove(historyKey);
+                RenderCurrentTab(false);
+            },new Thickness(3,3,3,3)));
+            if(open)
+            {
+                foreach(var prior in versions.Reverse())
+                    panel.Children.Add(ReadText($"{prior.ReplacedAt.LocalDateTime:MM-dd HH:mm} 更新前  {prior.Text}",12,"TextSecondary"));
+                if(!locked)panel.Children.Add(ReadButton("恢复上一版",()=>{
+                    if(_store.ReadOnly || originalWork!=_memory.Work || _store.HasExternalChange())return;
+                    var next=MemoryStore.Clone(_memory);
+                    if(!RuleEvolution.Restore(next.Work,rule,last) || !_store.Save(next))
+                    { FooterStatusText.Text="规则已变更或受保护，未恢复";return; }
+                    _memory=next;
+                    RenderCurrentTab(false);
+                },new Thickness(5,3,5,3)));
+            }
+        }
+        var shell = new Border {Child=panel,BorderBrush=Ink("MemoryLine"),BorderThickness=new Thickness(0,divider?1:0,0,0),
             Margin=new Thickness(0,divider?10:0,0,0),Padding=new Thickness(0,10,0,0)};
+        MakeDraggable(shell,rule,owner,locked,allowGlobal,title);
+        return shell;
     }
 
     private sealed record ProjectView(ProjectGroup Group, SceneFact[] Facts, Note[] Notes)
     {
         public Direction Project=>Group.Main;
         public int Count=>Facts.Length+Notes.Length;
+        public WorkHandoff[] Reports { get; init; } = [];
+        public bool HasContext { get; init; }
+        public bool HasContent => Count>0 || HasContext || Reports.Length>0;
+        public DateTimeOffset Latest => Reports.FirstOrDefault() is { } r && r.At>Group.Latest ? r.At : Group.Latest;
+        public bool Older => Latest!=default && Latest<DateTimeOffset.Now.AddDays(-30);
     }
 
-    private static ProjectView[] ProjectRows(Workspace w) => ProjectGroups.Build(w)
+    private ProjectView[] ProjectRows(Workspace w)
+    {
+        var enabled = EnabledSources();
+        var reports = WorkHandoff.Latest(w,w.Core.Where(r=>enabled.Contains(
+            r.Agent.Contains("Cage") ? "Claude Code" : r.Agent))).ToDictionary(r=>r.SessionId,StringComparer.OrdinalIgnoreCase);
+        return ProjectGroups.Build(w)
         .Select(g=>new ProjectView(g,
             w.Facts.Where(f=>g.Contains(f.DirectionId)).DistinctBy(f=>(f.Text,f.Path,
-                Scope:ProjectGroups.Portable(f)?"":f.CopyRoot??f.DirectionId)).ToArray(),
+                Scope:f.CopyRoot??f.DirectionId)).ToArray(),
             w.Notes.Where(n=>g.Contains(n.DirectionId)&&!n.Revoked&&!n.Sources.Any(w.Forgotten.Contains)
-                && !w.Notes.Any(o=>!o.Revoked&&o.Replaces==n.Id)).ToArray()))
-        .OrderBy(p=>Array.IndexOf(ProjectGroups.Domains,p.Group.Domain))
-        .ThenByDescending(p=>p.Count).ThenByDescending(p=>p.Group.Latest).ToArray();
+                && !w.Notes.Any(o=>!o.Revoked&&o.Replaces==n.Id)).ToArray())
+        {
+            HasContext = !string.IsNullOrWhiteSpace(g.Main.Goal) || !string.IsNullOrWhiteSpace(g.Main.Acceptance)
+                || _memory.Topics.Any(t=>t.TopicId==g.Main.LinkedTopicId && (!string.IsNullOrWhiteSpace(t.ContextSummary)
+                    || t.DoneItems.Any() || t.NextGoals.Any())),
+            Reports = g.Members.SelectMany(d=>d.Sessions).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(reports.ContainsKey).Select(id=>reports[id]).OrderByDescending(r=>r.At).Take(3).ToArray()
+        })
+        .OrderByDescending(p=>p.Latest).ToArray();
+    }
 
     private void RenderCoreMemoryView()
     {
@@ -159,11 +243,11 @@ public partial class MainWindow
             .OrderByDescending(p=>p.Visible).ThenByDescending(p=>p.Locked).ThenByDescending(p=>p.UpdatedAt)
             .DistinctBy(p=>p.Rule.Trim()).ToArray();
         var projects=ProjectRows(w);
-        var projectCount=projects.Count(p=>p.Count>0);
+        var projectCount=projects.Count(p=>p.HasContent);
         var tabs=new StackPanel { Orientation=Orientation.Horizontal };
         foreach(bool personal in new[]{true,false})
         {
-            var item=ReadButton(personal?$"个人偏好 · {personalRows.Length}":$"项目偏好 · {projectCount}",()=>{
+            var item=ReadButton(personal?$"个人偏好 · {personalRows.Length}":$"项目知识 · {projectCount}",()=>{
                 if(!_handoffPage && _personalPage==personal)return;
                 _handoffPage=false;
                 _personalPage=personal;
@@ -208,7 +292,17 @@ public partial class MainWindow
         _readLabel=ReadText(ReadStatus(),12,"TextSecondary");
         _readLabel.Margin=new Thickness(8,0,0,0);
         status.Children.Add(_readLabel);
+        status.ToolTip = _personalPage
+            ? $"个人偏好最近归纳：{(w.LastPreferenceDream==default?"暂无":w.LastPreferenceDream.LocalDateTime.ToString("MM-dd HH:mm"))}。增量归纳至少间隔 12 小时，需要两个独立项目的证据。"
+            : $"模型归纳 {w.Facts.Count(f=>f.OriginKey.StartsWith("dream:"))} 条项目偏好。需要同一项目至少两个会话的依据。\n{_historyStatus ?? w.LastReviewSummary ?? "暂无整理结果"}";
         ContentHost.Children.Add(status);
+        if(w.HistoryReceipt is {} receipt)ContentHost.Children.Add(ReviewBar(receipt));
+        if (available)
+        {
+            var tip=ReadText("拖动整条规则到其他项目 · 拖到底部删除",11.5,"TextMuted");
+            tip.Margin = new Thickness(3,-6,0,10);
+            ContentHost.Children.Add(tip);
+        }
         MemoryStamp.Text=_lastNativeScan==null?"":$"扫描于 {_lastNativeScan:HH:mm}";
         if(_personalPage)RenderPersonal(personalRows,wide);
         else RenderProjects(projects,wide);
@@ -299,7 +393,8 @@ public partial class MainWindow
             {
                 var source=string.IsNullOrWhiteSpace(pref.Source)?"本人":pref.Source;
                 if(!pref.Visible)source="本机 · "+source;
-                panel.Children.Add(RuleRow(pref.Id,pref.Title,pref.Rule,source,!first,pref.OriginHash));
+                panel.Children.Add(RuleRow(new(RuleKind.Personal,pref.Id), RuleEditor.Personal,pref.Locked,false,
+                    pref.Title,pref.Rule,source,!first,pref.OriginHash,pref.EvidenceIds));
                 first=false;
             }
             columns[i%columns.Length].Children.Add(Sheet(panel));

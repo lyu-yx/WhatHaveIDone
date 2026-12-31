@@ -10,6 +10,9 @@ internal sealed class Workspace
     public HashSet<string> RestoredGoals { get; set; } = [];
     public Dictionary<string,Digest> Summaries { get; set; } = new();
     public Dictionary<string,Digest> Curated { get; set; } = new();
+    public Dictionary<string,LocalRecap> LocalRecaps { get; set; } = [];
+    public ReviewReceipt? HistoryReceipt { get; set; }
+    public HashSet<string> LocalDigestIds { get; set; } = [];
     public List<Instruction> Core { get; set; } = [];
     public List<Direction> Directions { get; set; } = [];
     public List<Note> Notes { get; set; } = [];
@@ -20,7 +23,10 @@ internal sealed class Workspace
     public List<string> Audit { get; set; } = [];
     public List<string> LastSelection { get; set; } = [];
     public DateTimeOffset LastDream { get; set; }
+    public HashSet<string> PreferenceBacklog { get; set; } = [];
     public DateTimeOffset LastPreferenceDream { get; set; }
+    public Dictionary<string,DateTimeOffset> DeferredReviews { get; set; } = [];
+    public string? LastReviewSummary { get; set; }
     public DateTimeOffset LastConsolidation { get; set; }
     public string ConsolidationFingerprint { get; set; } = "";
     public List<RetiredSceneFact> RetiredFacts { get; set; } = [];
@@ -156,6 +162,7 @@ internal sealed class UserPreference
     public string? OriginKey { get; set; }
     public string? OriginHash { get; set; }
     public string? OriginFile { get; set; }
+    public RuleVersion[] Versions { get; set; } = [];
     public string[] EvidenceIds { get; set; } = [];
     public string? ReviewedHash { get; set; }
     public bool WasEnabled { get; set; } = true;
@@ -172,6 +179,6 @@ internal sealed class UserPreference
 internal enum PreferenceState { Active, ExitCandidate, Retired }
 
 internal sealed record SceneFact(string OriginKey, string Hash, string DirectionId,
-    string Kind, string Title, string Text, string Source, string? Path = null, bool Shared = true, bool Locked = false, string? CopyRoot = null, string[]? EvidenceIds = null);
+    string Kind, string Title, string Text, string Source, string? Path = null, bool Shared = true, bool Locked = false, string? CopyRoot = null, string[]? EvidenceIds = null, RuleVersion[]? Versions = null);
 
 internal sealed record RetiredSceneFact(SceneFact Fact, string Reason, DateTimeOffset RetiredAt);

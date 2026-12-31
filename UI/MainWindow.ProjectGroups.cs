@@ -10,7 +10,7 @@ namespace WhatHaveIDone;
 
 public partial class MainWindow
 {
-    private bool _showBareProjects;
+    private bool _showBareProjects, _showOlderProjects;
     private readonly HashSet<string> _allRows=[];
 
     private static Border ProjectIcon(string domain)
@@ -89,12 +89,20 @@ public partial class MainWindow
     {
         if(projects.Length==0)
         {
-            ContentHost.Children.Add(MakeGlassCard("还没有项目偏好","识别出项目和相关偏好后，会自动显示在这里。",false));
+            ContentHost.Children.Add(MakeGlassCard("还没有项目知识","识别出项目和相关偏好后，会自动显示在这里。",false));
             return;
         }
-        var active=projects.Where(x=>x.Count>0).ToArray();
-        var bare=projects.Where(x=>x.Count==0).OrderByDescending(x=>x.Group.Latest).ToArray();
-        if(_selectedScene==null || (wide||_selectedScene.Length>0)&&active.All(x=>x.Project.Id!=_selectedScene))
+        bool dragging = _drag != null;
+        var older=projects.Count(x=>x.HasContent && x.Older);
+        var active=projects.Where(x=>dragging || x.HasContent && (!x.Older || _showOlderProjects)).ToArray();
+        if (dragging)
+        {
+            var title = ReadText("拖到目标项目，松开移入",14,"TextPrimary",true);
+            title.Margin = new Thickness(4,0,0,8);
+            ContentHost.Children.Add(title);
+        }
+        var bare=projects.Where(x=>!x.HasContent).OrderByDescending(x=>x.Group.Latest).ToArray();
+        if(!dragging && (_selectedScene==null || (wide||_selectedScene.Length>0)&&active.All(x=>x.Project.Id!=_selectedScene)))
             _selectedScene=active.FirstOrDefault()?.Project.Id;
         var rail=new StackPanel();
         var details=new StackPanel();
@@ -110,7 +118,7 @@ public partial class MainWindow
             ContentHost.Children.Add(grid);
         }
         else ContentHost.Children.Add(rail);
-        foreach(var domain in active.GroupBy(p=>p.Group.Domain))
+        foreach(var domain in active.GroupBy(p=>!dragging && p.Older ? "较早项目" : p.Group.Domain))
         {
             var headRow=new DockPanel {Margin=new Thickness(4,wide&&rail.Children.Count>0?14:3,4,7)};
             var domainCount=ReadText(domain.Count().ToString(),11.5,"TextSecondary",true);
@@ -123,13 +131,13 @@ public partial class MainWindow
             {
                 var group=view.Group;
                 var d=group.Main;
-                bool open=d.Id==_selectedScene;
-                var when=group.Latest.LocalDateTime.ToString(group.Latest.LocalDateTime.Date==DateTime.Today?"今天 HH:mm":"MM-dd HH:mm");
+                bool open=!dragging && d.Id==_selectedScene;
+                var when=view.Latest.LocalDateTime.ToString(view.Latest.LocalDateTime.Date==DateTime.Today?"今天 HH:mm":"MM-dd HH:mm");
                 var sources=string.Join("、",view.Facts.Select(f=>f.Source.Replace("Claude Code","Claude")).Distinct().Take(3));
                 var first=view.Facts.FirstOrDefault();
-                var headline=first==null?view.Notes.First().Text:
+                var headline=first==null?view.Notes.FirstOrDefault()?.Text ?? view.Reports.FirstOrDefault()?.Result ?? d.Goal ?? "项目进展":
                     _memory.Work.ChineseSummaries.GetValueOrDefault(DreamEngine.SummaryKey(first.Title,first.Text,first.Hash))?.Summary
-                    ?? DreamEngine.LocalLabel(first.Title,first.Text);
+                    ?? Plain(first.Text);
                 var subtitle=group.Members.Length>1?$"{group.Members.Length} 个来源项目 · {when}":
                     open||wide?(sources.Length>0?sources+" · ":"")+when:ShortLine(headline,24);
                 FrameworkElement Header(bool side)
@@ -143,7 +151,7 @@ public partial class MainWindow
                         DockPanel.SetDock(arrow,Dock.Right);
                         head.Children.Add(arrow);
                     }
-                    var count=Badge(ReadText($"{view.Count} 条",11.5,"Accent",true),true);
+                    var count=Badge(ReadText(view.Count==0 ? (view.HasContent?"进展":"空") : $"{view.Count} 条",11.5,"Accent",true),true);
                     DockPanel.SetDock(count,Dock.Right);
                     head.Children.Add(count);
                     var text=new StackPanel();
@@ -167,6 +175,28 @@ public partial class MainWindow
                     if(side)button.ContextMenu=GroupMenu(view,projects);
                     return button;
                 }
+                if (dragging)
+                {
+                    foreach (var member in group.Members.Where(m => !m.Dormant))
+                    {
+                        bool same = member.Id == _drag!.Owner;
+                        bool multiple = member.WorkspaceRoots.Count > 1;
+                        var title = new StackPanel();
+                        title.Children.Add(ReadText(ShortLine(member.Name,38),13.5,"TextPrimary",true));
+                        string hint = same ? "当前归属" : multiple ? "包含多个工作目录" :
+                            member.WorkspaceRoots.FirstOrDefault() is string path ? Path.GetFileName(path) : domain.Key;
+                        title.Children.Add(ReadText(ShortLine(hint,36),11.5,"TextMuted"));
+                        var body = new DockPanel { Margin = new Thickness(12,9,12,9) };
+                        body.Children.Add(ProjectIcon(domain.Key));
+                        body.Children.Add(title);
+                        var box = Sheet(body);
+                        box.Margin = new Thickness(4,0,4,8);
+                        if (same || multiple) box.Opacity = .5;
+                        else _sites.Add(new DropSite(box,member.Id,member.Name));
+                        rail.Children.Add(box);
+                    }
+                    continue;
+                }
                 if(wide)rail.Children.Add(Header(true));
                 if(wide&&!open)continue;
                 var content=new StackPanel();
@@ -175,9 +205,25 @@ public partial class MainWindow
                 var card=Sheet(content,open);
                 card.ContextMenu=GroupMenu(view,projects);
                 (wide?details:rail).Children.Add(card);
+                if (open && _revealMoved)
+                {
+                    _revealMoved = false;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        card.BringIntoView(new Rect(0,0,card.ActualWidth,Math.Min(140,card.ActualHeight)));
+                        Motion.Reveal(card);
+                    }));
+                }
             }
         }
-        if(bare.Length==0)return;
+        if(!dragging && older>0)
+        {
+            rail.Children.Add(ReadButton(_showOlderProjects?"收起较早项目":$"查看 30 天未更新的项目 · {older}",()=>{
+                _showOlderProjects=!_showOlderProjects;
+                RenderCurrentTab(false);
+            },new Thickness(11,7,11,7)));
+        }
+        if(dragging || bare.Length==0)return;
         var footer=ReadButton((_showBareProjects?"⌄  ":"›  ")+$"暂无偏好的项目 · {bare.Length}",()=>{
             _showBareProjects=!_showBareProjects;
             RenderCurrentTab(false);
@@ -202,13 +248,80 @@ public partial class MainWindow
             }
     }
 
+    private bool _revealMoved;
+    private readonly HashSet<string> _expandedBriefs=[];
+
+    private void AddProjectContext(StackPanel rows, ProjectView view)
+    {
+        var project = view.Project;
+        var topic = _memory.Topics.FirstOrDefault(t => t.TopicId == project.LinkedTopicId);
+        var text = new StackPanel();
+        void Line(string label, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var line = ReadText(label + "  " + value,12.5,"TextSecondary");
+            line.ToolTip = value;
+            line.Margin = new Thickness(0,2,0,2);
+            text.Children.Add(line);
+        }
+        var expanded=_expandedBriefs.Contains(project.Id);
+        var sessions=ProjectScope.UniqueSessions(_memory.Work,project);
+        var enabled=EnabledSources();
+        var issue=Milestone.Outstanding(_memory.Work.Core.Where(r=>sessions.Contains(r.Session)
+            && r.Sources.Length>0 && !_memory.Work.Curated.ContainsKey(r.Id) && !r.Sources.Any(_memory.Work.Forgotten.Contains)
+            && enabled.Contains(r.Agent.Contains("Cage")?"Claude Code":r.Agent)));
+        var latest=view.Reports.FirstOrDefault();
+        var summary=topic?.ContextSummary;
+        if(string.IsNullOrWhiteSpace(summary))summary=latest?.Result ?? project.Goal;
+        if(!string.IsNullOrWhiteSpace(summary)) Line("",expanded?summary:Milestone.Brief(summary));
+        if(issue!=null)
+        {
+            if(summary==issue.Basis || latest?.State=="待复验" && latest.Result==summary)text.Children.Clear();
+            Line($"待复验 · {issue.At.LocalDateTime:MM-dd}",expanded?issue.Basis:Milestone.Brief(issue.Basis,75));
+        }
+        else if(!expanded)
+        {
+            var next=topic?.NextGoals.FirstOrDefault() ?? (latest?.State=="待核实" ? latest.Result : project.Acceptance);
+            if(!string.IsNullOrWhiteSpace(next) && next!=summary) Line("下一步",Milestone.Brief(next,70));
+        }
+        AddReview(text,"project:"+project.Id,sessions,false);
+        if(expanded)
+        {
+            Line("目标",project.Goal);
+            Line("验收",project.Acceptance);
+            if (topic != null)
+            {
+                Line("已完成", string.Join("\n", topic.DoneItems));
+                Line("下一步", string.Join("\n", topic.NextGoals));
+            }
+            foreach (var report in view.Reports)
+                Line($"{report.At.LocalDateTime:MM-dd} · {report.Agent} · {report.State}",report.Result);
+        }
+        if (text.Children.Count == 0 && topic?.DoneItems.Count>0)Line("已完成",topic.DoneItems[0]);
+        if (text.Children.Count == 0) return;
+        var heading = ReadText("项目简报",12,"Accent",true);
+        var more=ReadButton(expanded?"收起详情":"查看详情与会话",()=>{
+            if(!_expandedBriefs.Add(project.Id))_expandedBriefs.Remove(project.Id);
+            RenderCurrentTab(false);
+        },new Thickness(2,5,2,3));
+        more.HorizontalAlignment=HorizontalAlignment.Left;
+        more.Foreground=Ink("Accent");
+        text.Children.Add(more);
+        heading.Margin = new Thickness(0,0,0,4);
+        text.Children.Insert(0,heading);
+        rows.Children.Add(new Border { Background=Ink("SurfaceSubtle"), CornerRadius=new CornerRadius(9),
+            Child=text, Padding=new Thickness(11,9,11,9), Margin=new Thickness(0,10,0,0) });
+    }
+
     private UIElement ProjectDetail(ProjectView view,bool wide)
     {
         var rows=new StackPanel();
         var id=view.Project.Id;
+        AddProjectContext(rows,view);
         var ordered=view.Facts.OrderBy(f=>f.Kind is "路径参考" or "项目状态" or "文件位置" or "当前版本" or "项目说明"?2:
             ProjectGroups.Portable(f)?0:1).ToArray();
-        int shown=wide||_allRows.Contains(id)?view.Count:3;
+        const int previewCount = 6;
+        int shown=wide||_allRows.Contains(id)?view.Count:previewCount;
         foreach(var f in ordered.Take(shown))
         {
             var source=f.Source;
@@ -218,13 +331,15 @@ public partial class MainWindow
                 var copy=Path.GetFileName(f.CopyRoot??owner.CurrentCopy??owner.NativeRoot??"");
                 if(copy.Length>0)source=copy.Length>13?"…"+copy[^12..]:copy;
             }
-            rows.Children.Add(RuleRow(f.OriginKey,f.Title,f.Text,source,rows.Children.Count>0,f.Hash));
+            rows.Children.Add(RuleRow(new(RuleKind.Fact,f.OriginKey),f.DirectionId,f.Locked,f.Shared && f.Path==null,
+                f.Title,f.Text,source,rows.Children.Count>0,f.Hash,f.EvidenceIds));
         }
         foreach(var n in view.Notes.Take(Math.Max(0,shown-ordered.Length)))
-            rows.Children.Add(RuleRow(n.Id,n.Kind,n.Text,"",rows.Children.Count>0));
-        if(!wide&&view.Count>3)
+            rows.Children.Add(RuleRow(new(RuleKind.Note,n.Id),n.DirectionId,n.Locked,true,
+                n.Kind,n.Text,"",rows.Children.Count>0,evidence:n.Sources));
+        if(!wide&&view.Count>previewCount)
         {
-            var more=ReadButton(_allRows.Contains(id)?"收起更多":$"查看其余 {view.Count-3} 条",()=>{
+            var more=ReadButton(_allRows.Contains(id)?"收起更多":$"查看其余 {view.Count-previewCount} 条",()=>{
                 if(!_allRows.Add(id))_allRows.Remove(id);
                 RenderCurrentTab(false);
             },new Thickness(3,8,3,5));

@@ -22,6 +22,8 @@ internal static class PreferenceService
                 return ("请在桌面端核对偏好状态与来源",null);
             if (existing.Locked)
                 return ($"个人偏好「{existing.Title}」已被用户锁定，无法被 Agent 覆盖。", null);
+            if(existing.Rule!=rule)
+                existing.Versions=RuleEvolution.Append(existing.Versions,existing.Rule,existing.EvidenceIds,DateTimeOffset.Now);
             existing.Rule = rule;
             existing.Category = category;
             existing.Source = source;

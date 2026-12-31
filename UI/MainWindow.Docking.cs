@@ -703,6 +703,7 @@ public partial class MainWindow
         {
             if (_isModalDialogOpen
                 || SettingsDrawer.Visibility == Visibility.Visible
+                || _drag != null
                 || Mouse.LeftButton == MouseButtonState.Pressed)
             {
                 _mouseOutsideSince = null;

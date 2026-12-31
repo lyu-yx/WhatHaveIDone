@@ -57,6 +57,7 @@ public partial class MainWindow
             string.IsNullOrWhiteSpace(_memory.CurrentFocus) ? "最近的进展和下一步已按话题整理。" : _memory.CurrentFocus,
             metaPills));
 
+        if(_memory.Work.HistoryReceipt is {} receipt)ContentHost.Children.Add(ReviewBar(receipt));
         if (_showTimelineRecap)
         {
             ContentHost.Children.Add(MakeInlineTimelineRecapCard());

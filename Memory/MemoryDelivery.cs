@@ -19,88 +19,31 @@ internal static class MemoryDelivery
         Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    internal static bool IsGlobalRuleOrigin(string? originKey) =>
-        !string.IsNullOrEmpty(originKey) && (
-            originKey.StartsWith("GEMINI.md:",StringComparison.OrdinalIgnoreCase) ||
-            originKey.StartsWith("GEMINI-config:",StringComparison.OrdinalIgnoreCase) ||
-            originKey.StartsWith("CLAUDE.md:",StringComparison.OrdinalIgnoreCase) ||
-            originKey.StartsWith("AGENTS.md:",StringComparison.OrdinalIgnoreCase));
-
-    internal static bool IsNativeGlobalRuleForClient(string? originKey,string client)
+    internal static Dictionary<string,string> VisibleRows(FocusSnapshot focus)
     {
-        if(string.IsNullOrEmpty(originKey) || string.IsNullOrEmpty(client))return false;
-        return client.ToLowerInvariant() switch
-        {
-            "antigravity" or "gemini" =>
-                originKey.StartsWith("GEMINI.md:",StringComparison.OrdinalIgnoreCase) ||
-                originKey.StartsWith("GEMINI-config:",StringComparison.OrdinalIgnoreCase),
-            "claude" => originKey.StartsWith("CLAUDE.md:",StringComparison.OrdinalIgnoreCase),
-            "codex" => originKey.StartsWith("AGENTS.md:",StringComparison.OrdinalIgnoreCase),
-            _ => false
-        };
-    }
+        var rows = new Dictionary<string,string>();
+        // A file origin is not proof the host actually loaded it. Never drop a long rule.
+        foreach (var p in focus.UserPreferences)
+            rows["p" + Hash(p.Id)[..16]] = p.Title + " · " + p.Rule;
 
-    internal static string CompactGlobalRuleForHook(string rule)
-    {
-        var lines=DisclosureFilter.Clean(rule)
-            .Replace("\r\n","\n")
-            .Split('\n',StringSplitOptions.RemoveEmptyEntries)
-            .Select(l=>System.Text.RegularExpressions.Regex.Replace(l.Trim(),@"^(?:[-*+•]\s+|\d+[.)]\s+)",""))
-            .Select(l=>l.Replace("**","").Replace("`","").Trim())
-            .Select(l=>System.Text.RegularExpressions.Regex.Replace(l,@"\([^)]*\[本地路径\][^)]*\)?","").Trim())
-            .Select(l=>System.Text.RegularExpressions.Regex.Replace(l,@"\s*[:：]\s*\[本地路径\]$","").Trim())
-            .Select(l=>System.Text.RegularExpressions.Regex.Replace(l,@"\s+"," ").Trim(' ','；',';','·'))
-            .Where(l=>l.Length>=4 && !l.Equals("[本地路径]",StringComparison.Ordinal))
-            .ToList();
-        var merged=string.Join("；",lines);
-        if(merged.Length<=180)return merged;
-        int cut=merged.LastIndexOfAny(['；','。','，',' '],179);
-        if(cut<100)cut=179;
-        return merged[..cut].TrimEnd('；','，',' ')+"…";
-    }
-
-    internal static Dictionary<string,string> VisibleRows(FocusSnapshot focus,string client="")
-    {
-        var rows=new Dictionary<string,string>();
-        // Bound each layer independently. Explicit MCP reads still return full rules.
-        int remaining = 1800;
-        foreach(var p in focus.UserPreferences)
-        {
-            if(IsNativeGlobalRuleForClient(p.OriginKey,client))continue;
-            var key="p"+Hash(p.Id)[..16];
-            var body=IsGlobalRuleOrigin(p.OriginKey) && (p.Rule.Length>180 || p.Rule.Contains('\n'))
-                ? CompactGlobalRuleForHook(p.Rule)
-                : DisclosureFilter.Clean(p.Rule);
-            if(string.IsNullOrWhiteSpace(body))continue;
-            string rule = DisclosureFilter.Clean(p.Title)+" · "+body;
-            if (rule.Length > remaining) continue;
-            remaining -= rule.Length;
-            rows[key] = rule;
-        }
-        if(focus.Match!="matched")return rows;
+        if (focus.Match != "matched") return rows;
+        foreach (var (id, text) in focus.ProjectKnowledge)
+            rows["f" + id] = text;
         foreach (var item in focus.RecentWork)
-            rows["h"+Hash(item.SessionId)[..16]] = item.Line;
-        int facts = 1600, progress = 1800;
-        foreach(var line in (focus.ScopedProjectMemory??"").Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
+            rows["h" + Hash(item.SessionId)[..16]] = item.Line;
+
+        if(focus.PendingVerification is { } pending && !focus.RecentWork.Contains(pending))
+            rows["hPending"]=pending.Line;
+
+        int remaining = 1800;
+        foreach (var line in (focus.ScopedProjectMemory ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            if (line.StartsWith('['))
-            {
-                if (line.Length > facts) continue;
-                facts -= line.Length;
-                rows["f"+Hash(line)[..16]] = line;
-            }
-            else
-            {
-                if (line.Length > progress) continue;
-                progress -= line.Length;
-                rows["m"+Hash(line)[..16]] = line;
-            }
+            if (line.Length > remaining) continue;
+            remaining -= line.Length;
+            rows["m" + Hash(line)[..16]] = line;
         }
-        foreach(var todo in focus.PriorityTodos.Take(6))
-        {
-            var text="待办 · "+todo.Text;
-            rows["t"+Hash(text)[..16]]=text;
-        }
+        foreach (var todo in focus.PriorityTodos.Take(6))
+            rows["t" + Hash(todo.Text)[..16]] = "待办 · " + todo.Text;
         return rows;
     }
 
@@ -124,7 +67,7 @@ internal static class MemoryDelivery
             var pointer=Path.Combine(dir,"current.json");
             if(!File.Exists(pointer))return null;
             var excluded=Path.Combine(dir,"excluded.json");
-            string Generation()=>Hash("6|"+request.IndexedSession+"|"+File.ReadAllText(pointer)+"|"+File.GetLastWriteTimeUtc(excluded).Ticks);
+            string Generation()=>Hash("8|"+request.IndexedSession+"|"+File.ReadAllText(pointer)+"|"+File.GetLastWriteTimeUtc(excluded).Ticks);
             string generation=Generation();
             if(old?.Digests==null)old=null;
             // If the caller lost a response, resending a snapshot is safer than
@@ -135,20 +78,22 @@ internal static class MemoryDelivery
             var doc=store.ReloadLatest();
             if(doc==null)return null;
             var focus=MemoryFocus.Read(doc,cwd,indexedSession:request.IndexedSession);
-            var rows=VisibleRows(focus,request.Client);
+            var rows=VisibleRows(focus);
             var digests=rows.ToDictionary(x=>x.Key,x=>Hash(x.Value));
-            string Layer(bool durable) => Hash(string.Join("|", digests
-                .Where(x => (x.Key[0] is 'p' or 'f') == durable)
+            string Layer(string keys) => Hash(string.Join("|", digests
+                .Where(x => keys.Contains(x.Key[0]))
                 .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + x.Value)))[..20];
-            var longTerm = Layer(true);
-            var working = Layer(false);
+            var personal = Layer("p");
+            var project = Layer("f");
+            var working = Layer("hmt");
+            var longTerm = Hash(personal + project)[..20];
             var version = Hash(scope+"|"+focus.Match+"|"+longTerm+"|"+working)[..20];
             if(reset || old!.Version!=version)
             {
                 var changed=rows.Where(x=>reset || old!.Digests.GetValueOrDefault(x.Key)!=digests[x.Key])
                     .ToDictionary(x=>x.Key,x=>x.Value);
                 var removed=reset ? Array.Empty<string>() : old!.Digests.Keys.Except(rows.Keys).ToArray();
-                var payload=JsonSerializer.Serialize(new {version,longTerm,working,mode=reset?"snapshot":"delta",match=focus.Match,upsert=changed,remove=removed},Compact);
+                var payload=JsonSerializer.Serialize(new {version,personal,project,longTerm,working,mode=reset?"snapshot":"delta",match=focus.Match,upsert=changed,remove=removed},Compact);
                 emit(payload);
             }
             // A concurrent save may have changed the pointer during the read.

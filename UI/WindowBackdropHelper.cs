@@ -569,27 +569,111 @@ internal static class WindowBackdropHelper
         catch { }
     }
 
-    public static double SampleAmbientLuminance(Window window)
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+
+    private const int Patch = 24;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    public static (double Brightness, string Source) SampleAmbientLuminance(Window window)
     {
-        var live = SampleWindowPerimeterLuminance(window);
-        if (live >= 0) return live;
+        // A system-aware WPF window receives virtualized GetWindowRect coordinates on
+        // other-DPI displays. GDI screen copies read physical pixels. Switch only for
+        // this synchronous sample and restore the WPF thread before touching the UI.
+        IntPtr previous=IntPtr.Zero;
+        try
+        {
+            if(OperatingSystem.IsWindowsVersionAtLeast(10,0,14393))
+            {
+                previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+                if(previous==IntPtr.Zero)previous=SetThreadDpiAwarenessContext(new IntPtr(-3));
+            }
+            return SampleScreen(window);
+        }
+        finally
+        {
+            if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
+        }
+    }
 
-        var wallpaper = SampleDesktopWallpaperLuminance();
-        if (wallpaper >= 0) return wallpaper;
+    private static (double Brightness, string Source) SampleScreen(Window window)
+    {
+        try
+        {
+            if (TryGetWindowRectPhysical(window, out var rect) && rect.Width > 0 && rect.Height > 0)
+            {
+                var screen = GetMonitorForWindowPhysical(window).BoundsPx;
+                // Follow the surface next to the dock, even while the dock owns focus.
+                var edge = Sample(SamplePoints(rect, screen));
+                if (ClearTone(edge)) return (edge, "浮窗周边");
+                var active = GetForegroundWindow();
+                if (active != IntPtr.Zero && active != new WindowInteropHelper(window).Handle
+                    && IsWindowVisible(active) && !IsIconic(active) && GetWindowRect(active, out var r))
+                {
+                    var area = new IntRect(r.Left, r.Top, r.Right, r.Bottom);
+                    if (OverlapsDock(rect, area))
+                    {
+                        var content = Sample(ForegroundPoints(rect, screen, area));
+                        if (content >= 0) return (content, "当前窗口");
+                    }
+                }
+                if (edge >= 0) return (edge, "浮窗周边");
+            }
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException or ExternalException)
+        {
+            // Secure desktops and display transitions may temporarily block screen reads.
+        }
+        return (IsSystemDarkMode() ? .12 : .85, "系统配色");
+    }
 
-        return IsSystemDarkMode() ? 0.12 : 0.85;
+    internal static bool ClearTone(double brightness) =>
+        brightness >= 0 && (brightness < .43 || brightness > .58);
+
+    internal static bool OverlapsDock(IntRect dock, IntRect area) =>
+        area.Left < dock.Right && area.Right > dock.Left && area.Top < dock.Bottom && area.Bottom > dock.Top;
+
+    internal static IEnumerable<IntPoint> ForegroundPoints(IntRect dock, IntRect screen, IntRect foreground)
+    {
+        int left = Math.Max(screen.Left, foreground.Left) + 16;
+        int right = Math.Min(screen.Right, foreground.Right) - 16;
+        int top = Math.Max(screen.Top, foreground.Top) + 48;
+        int bottom = Math.Min(screen.Bottom, foreground.Bottom) - 16;
+        if (right - left < 120 || bottom - top < 96) yield break;
+
+        // A right-docked panel can sit next to an IDE inspector of the opposite theme.
+        // Sample the visible body of the app, not the inspector or our own glass.
+        if (dock.Top < bottom && dock.Bottom > top && dock.Left < right && dock.Right > left)
+        {
+            if (dock.Left - left >= right - dock.Right) right = dock.Left - 16;
+            else left = dock.Right + 16;
+        }
+        if (right - left < 120) yield break;
+        for (int row = 1; row <= 3; row++)
+        for (int col = 1; col <= 3; col++)
+            yield return new IntPoint(left + (right - left) * col / 4 - Patch / 2,
+                top + (bottom - top) * row / 4 - Patch / 2);
     }
 
     // Stay outside the window and its shadow, even on monitors with negative coordinates.
     internal static IEnumerable<IntPoint> SamplePoints(IntRect window, IntRect screen)
     {
-        const int size = 24;
+        const int size = Patch;
         if (screen.Width < size || screen.Height < size) yield break;
         int left = window.Left - screen.Left, right = screen.Right - window.Right;
         bool useLeft = left >= right;
         int room = Math.Max(left, right) - size - 16;
         if (room < 0) yield break;
-        foreach (var (distance, fraction) in new[] { (32, .30), (126, .52), (280, .70) })
+        foreach (var (distance, fraction) in new[] { (36, .22), (92, .50), (56, .78) })
         {
             int gap = Math.Min(room + 16, distance);
             int x = useLeft ? window.Left - gap - size : window.Right + gap;
@@ -599,79 +683,44 @@ internal static class WindowBackdropHelper
         }
     }
 
-    private static double SampleWindowPerimeterLuminance(Window window)
+    private static double Sample(IEnumerable<IntPoint> points)
     {
-        try
+        using var bmp = new Bitmap(Patch, Patch, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bmp);
+        var values = new List<double>(9);
+        foreach (var point in points)
         {
-            if (!TryGetWindowRectPhysical(window, out var rect) || rect.Width <= 0 || rect.Height <= 0) return -1;
-            var screen = GetMonitorForWindowPhysical(window).BoundsPx;
-            using var bmp = new Bitmap(24, 24, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using var g = Graphics.FromImage(bmp);
-            var values = new List<double>(3);
-            foreach (var p in SamplePoints(rect, screen))
+            try
             {
-                g.CopyFromScreen(p.X, p.Y, 0, 0, bmp.Size, CopyPixelOperation.SourceCopy);
-                double total = 0;
-                for (int y = 2; y < 24; y += 5)
-                for (int x = 2; x < 24; x += 5)
-                {
-                    var c = bmp.GetPixel(x, y);
-                    total += PerceptualLuma(c.R, c.G, c.B);
-                }
-                values.Add(total / 25);
+                graphics.CopyFromScreen(point.X, point.Y, 0, 0, bmp.Size, CopyPixelOperation.SourceCopy);
             }
-            values.Sort();
-            return values.Count == 0 ? -1 : values[values.Count / 2];
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException or ExternalException)
-        {
-            return -1;
-        }
-    }
-
-    private static double SampleDesktopWallpaperLuminance()
-    {
-        try
-        {
-            using var desktop = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
-            var path = desktop?.GetValue("WallPaper") as string;
-            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            catch (System.ComponentModel.Win32Exception)
             {
-                using var bmp = new Bitmap(path);
-                if (bmp.Width > 0 && bmp.Height > 0)
+                // Some display drivers reject block copies during screen transitions.
+                var dc = GetDC(IntPtr.Zero);
+                if (dc == IntPtr.Zero) continue;
+                try
                 {
-                    const int cols = 10, rows = 8;
-                    double total = 0;
-                    int count = 0;
-                    for (int y = 0; y < rows; y++)
-                    for (int x = 0; x < cols; x++)
-                    {
-                        int px = Math.Clamp((int)((x + 0.5) * bmp.Width / cols), 0, bmp.Width - 1);
-                        int py = Math.Clamp((int)((y + 0.5) * bmp.Height / rows), 0, bmp.Height - 1);
-                        var c = bmp.GetPixel(px, py);
-                        total += PerceptualLuma(c.R, c.G, c.B);
-                        count++;
-                    }
-                    if (count > 0) return total / count;
+                    uint pixel = GetPixel(dc, point.X + Patch / 2, point.Y + Patch / 2);
+                    if (pixel != uint.MaxValue)
+                        values.Add(PerceptualLuma((byte)pixel, (byte)(pixel >> 8), (byte)(pixel >> 16)));
                 }
+                finally { ReleaseDC(IntPtr.Zero, dc); }
+                continue;
             }
-
-            using var colors = Registry.CurrentUser.OpenSubKey(@"Control Panel\Colors");
-            var bg = colors?.GetValue("Background") as string;
-            if (!string.IsNullOrWhiteSpace(bg))
+            double total = 0;
+            int count = 0;
+            for (int y = 2; y < Patch; y += 5)
+            for (int x = 2; x < Patch; x += 5)
             {
-                var parts = bg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 3
-                    && byte.TryParse(parts[0], out var r)
-                    && byte.TryParse(parts[1], out var g)
-                    && byte.TryParse(parts[2], out var b))
-                {
-                    return PerceptualLuma(r, g, b);
-                }
+                var c = bmp.GetPixel(x, y);
+                total += PerceptualLuma(c.R, c.G, c.B);
+                count++;
             }
+            values.Add(total / count);
         }
-        catch { }
-        return -1;
+        values.Sort();
+        return values.Count == 0 ? -1 : values[values.Count / 2];
     }
 
     private static bool IsSystemDarkMode()
@@ -679,8 +728,8 @@ internal static class WindowBackdropHelper
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            if (key?.GetValue("SystemUsesLightTheme") is int sys) return sys == 0;
             if (key?.GetValue("AppsUseLightTheme") is int apps) return apps == 0;
+            if (key?.GetValue("SystemUsesLightTheme") is int sys) return sys == 0;
         }
         catch { }
         return true;

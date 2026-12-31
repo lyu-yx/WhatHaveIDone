@@ -9,10 +9,20 @@ namespace WhatHaveIDone;
 internal sealed record WorkHandoff(string SessionId, string Agent, DateTimeOffset At,
     string Title, string Result, string Origin, string State)
 {
+    public string? RawSessionId { get; init; }
+    public string[] EvidenceIds { get; init; } = [];
+    public string? EventKind { get; init; }
+    public string? TaskId { get; init; }
+
     public static WorkHandoff? From(Workspace work, Instruction row)
     {
-        if (row.Agent == "本人" || row.Sources.Length == 0 || row.Sources.Any(work.Forgotten.Contains))
+        if (!Milestone.Authored(row.Request) || row.Agent == "本人" || row.Sources.Length == 0 || row.Sources.Any(work.Forgotten.Contains))
             return null;
+        var milestone = Milestone.Detect(row);
+        if (milestone is { Role:"user", Kind:"返工" or "撤回" or "验收" or "决策" } && !work.Curated.ContainsKey(row.Id))
+            return new(row.Session,row.Agent,milestone.At,Milestone.Brief(milestone.Basis,48),
+                Milestone.Brief(milestone.Basis,180),"用户反馈",milestone.State)
+                { RawSessionId=row.RawSessionId, EvidenceIds=row.Sources, EventKind=milestone.Kind };
         var digest = work.Curated.GetValueOrDefault(row.Id) ?? work.Summaries.GetValueOrDefault(row.Id)
             ?? CoreDigest.Report(row) ?? CoreDigest.Local(row, null);
         if (digest == null || string.IsNullOrWhiteSpace(digest.Conclusion)) return null;
@@ -23,13 +33,14 @@ internal sealed record WorkHandoff(string SessionId, string Agent, DateTimeOffse
             if (text.Length <= limit) return text;
             return text[..(char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit)] + "…";
         }
-        var result = Compact(string.Join(" · ", new[] { digest.Conclusion, digest.Basis }
+        var result = Milestone.Brief(string.Join(" · ", new[] { digest.Conclusion, digest.Basis }
             .Where(s => !string.IsNullOrWhiteSpace(s))), 200);
         var state = row.State.Contains("核实") || Regex.IsMatch(result,
             "待核实|未通过|未完成|尚未|失败|阻塞|未验证|未测试|blocked|failed|not tested", RegexOptions.IgnoreCase)
             ? "待核实" : digest.Origin;
         return new(row.Session, row.Agent, row.ReplyAt ?? row.When, Compact(digest.Title, 48),
-            result, digest.Origin, state);
+            result, digest.Origin, state)
+            { RawSessionId=row.RawSessionId, EvidenceIds=row.Sources, EventKind=milestone?.Kind };
     }
 
     public static IEnumerable<WorkHandoff> Latest(Workspace work, IEnumerable<Instruction> rows)
@@ -67,9 +78,14 @@ internal sealed record WorkHandoff(string SessionId, string Agent, DateTimeOffse
         var reports = Latest(work, work.Core.Where(row => sessions.Contains(row.Session)));
         if (!string.IsNullOrWhiteSpace(agent))
             reports = reports.Where(item => item.Agent.Contains(agent, StringComparison.OrdinalIgnoreCase));
-        return reports.Take(Math.Clamp(limit, 1, 100)).ToArray();
+        return reports.Take(Math.Clamp(limit, 1, 100)).Select(r=>r with
+            { TaskId=TaskKey(project,r.SessionId) }).ToArray();
     }
 
+    internal static string TaskKey(Direction project,string session) => !project.Sessions.Contains(session)
+        ? "session:"+session : project.LinkedTopicId is { } topic ? "topic:"+topic : "direction:"+project.Id;
+
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Line => $"交接 · {Agent} · {SessionId} · {At.LocalDateTime:MM-dd HH:mm} · {State} · {Title} · {Result}";
+    public string Line => $"交接 · {Agent} · {SessionId}"+(RawSessionId==null?"":$" · 原生 {RawSessionId}")+
+        (TaskId==null?"":$" · {TaskId}")+$" · {At.LocalDateTime:MM-dd HH:mm} · {State} · {Title} · {Result}";
 }

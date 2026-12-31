@@ -46,6 +46,20 @@ You asked Claude Code to index photo locations. Codex then ran the offline tests
 | Work in progress | Results, next steps, priority todos and reports from up to five recent sessions can update independently of preferences. |
 | Evidence | Search or reopen the source conversation on demand. Automatic handoffs omit full transcripts. |
 
+**Drag a rule to the project where it belongs.** Open Memory → Project knowledge and drag the whole row. The destination card highlights as the rule snaps into place. Release to move, drag to the edge to scroll, or press Esc to cancel. Drop on the bottom targets to delete or promote to personal preferences. You can undo the last change. Source conversations and native configuration files stay intact.
+
+<details>
+<summary>See project context, supporting conversations and drag targets</summary>
+
+<p align="center">
+  <img src="docs/project-knowledge.png" width="45%" alt="Project scope, acceptance criteria and evidence for each rule" />
+  <img src="docs/move-rule.png" width="45%" alt="Moving a rule to a highlighted project" />
+</p>
+
+</details>
+
+Local inference runs automatically after milestones or idle periods. Promoting an inferred rule to personal preferences requires evidence from separate projects. Incoming suggestions from other devices still require review.
+
 **How does “continue” work?** A connected hook supplies a compact snapshot for a matched project. Later events check local changes. Task reports and long-term rules have separate fingerprints. If nothing changed, the hook sends no additional memory text. When a hook is unavailable or the conversation loses context, the agent can request a fresh snapshot through MCP.
 
 | Question | MCP tool | Result |

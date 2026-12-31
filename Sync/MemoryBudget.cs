@@ -16,7 +16,7 @@ internal static class MemoryBudget
     private static readonly object Gate=new();
     private static string Month(DateTimeOffset now)=>now.LocalDateTime.ToString("yyyy-MM",CultureInfo.InvariantCulture);
     private static string Day(DateTimeOffset now)=>now.LocalDateTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-    private static bool Background(string purpose)=>purpose is "auto" or "background-dream";
+    internal static bool Background(string purpose) => purpose is "auto" or "background-dream" or "preference-dream";
     private static (decimal Input,decimal Output) Rates(string model)=>model switch
     {
         "gemini-4-hydrogen" => (1.50m,7.50m),
@@ -86,7 +86,6 @@ internal static class MemoryBudget
     }
     public static Ticket? Reserve(string purpose,string model,string prompt,int maxOut,DateTimeOffset at)
     {
-        if(purpose=="map")return null;
         var folder=RequestBudget.Folder??throw new InvalidOperationException("缺少记忆费用目录");
         lock(Gate)
         {
@@ -106,6 +105,7 @@ internal static class MemoryBudget
         if(status is 400 or 422 && ticket.Model.StartsWith("openai",StringComparison.Ordinal))
         {
             lock(Gate)Write(ticket.Path,new(ticket.Id,ticket.Model,ticket.Purpose,ticket.Day,0m,true,0,0,status));
+            RequestBudget.Reconcile(ticket, 0);
             return;
         }
         int total=0,input=0;
@@ -129,6 +129,7 @@ internal static class MemoryBudget
         // total includes thoughts. Unknown input split is priced at the higher output rate.
         lock(Gate)Write(ticket.Path,new(ticket.Id,ticket.Model,ticket.Purpose,ticket.Day,
             Price(ticket.Model,input,total-input),true,input,total-input,status));
+        RequestBudget.Reconcile(ticket, total);
     }
     public static string Label(bool detail=false)
     {
@@ -141,7 +142,7 @@ internal static class MemoryBudget
             if(!detail)return s;
             return s+$"\n今日计入 \u0024{t.Today:F3} · 本月新版计入 \u0024{t.All:F3}（含未结算预留 \u0024{t.Pending:F3}）"+
                 $"\n旧版费用预留 \u0024{t.Legacy:F2} · 今日后台可用 \u0024{t.AutoRoom(now):F3}"+
-                "\n自然月，按公开价估算。含手动、自动、命令行及 Dreaming。导图另计。";
+                "\n自然月，按公开价估算。含手动、自动、命令行及 Dreaming。含模型导图，兼容接口按统一估价。";
         }
         catch(Exception){return "费用记录异常，记忆请求暂停";}
     }

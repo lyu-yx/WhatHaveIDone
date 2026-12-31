@@ -32,7 +32,9 @@ public partial class MainWindow
         var changes = AgentMemoryImporter.AutoSync(next, scan, _sessions);
         _lastNativeScan = DateTime.Now;
         var historyChanged=HistoryPreferences.Sync(next,scan.History,EnabledSources());
-        if (!changes.AnyChange && !rootsChanged && !historyChanged)
+        bool reconciled=_settings.EnableHistoryDream && _settings.AutoEvolve &&
+            DreamEngine.ReconcileEvidence(next.Work,DateTimeOffset.Now,EnabledSources());
+        if (!changes.AnyChange && !rootsChanged && !historyChanged && !reconciled)
         {
             _codexStamp=scan.History?.Stamp;
             return false;
@@ -49,6 +51,7 @@ public partial class MainWindow
     }
 
     private DateTime _historyCheck;
+    private string? _historyStatus;
     private void HistoryDreamChanged(object sender,System.Windows.RoutedEventArgs e)
     {
         if(_suppressEvents||!_isLoaded)return;
@@ -63,7 +66,8 @@ public partial class MainWindow
             !_settings.EnableHistoryDream || !_settings.AutoEvolve || _store.ReadOnly || DateTime.UtcNow<_historyCheck)return;
         _historyCheck=DateTime.UtcNow.AddMinutes(2);
         if(!GeminiClient.HasApiKeyConfigured())return;
-        var draft=DreamEngine.PrepareHistory(_memory.Work,EnabledSources());
+        var now = DateTimeOffset.Now;
+        var draft=DreamEngine.PrepareHistory(_memory.Work,EnabledSources(),now);
         if(draft==null)return;
         _dreamRunning=true;
         try
@@ -71,11 +75,18 @@ public partial class MainWindow
             var batch=await GeminiClient.DreamAsync(draft.Prompt,true,_lifetime.Token);
             if(_isExiting||!_settings.EnableHistoryDream||!_settings.AutoEvolve)return;
             var next=MemoryStore.Clone(_memory);
-            if(!DreamEngine.ApplyHistory(next.Work,draft,batch,EnabledSources()))
+            if(!DreamEngine.ApplyHistory(next.Work,draft,batch,EnabledSources(),now))
             {
-                _historyCheck=DateTime.UtcNow.AddMinutes(30);
+                next.Work.DeferredReviews[DreamEngine.ReviewKey(draft)]=now.AddDays(7);
+                _historyStatus=$"{now:HH:mm} 本批未通过校验，已暂缓，其他项目继续整理";
+                next.Work.LastReviewSummary=$"{now:MM-dd} "+_historyStatus;
+                if(_store.Save(next))_memory=next;
+                FooterStatusText.Text=_historyStatus;
                 return;
             }
+            var revised=next.Work.Facts.Count(f=>_memory.Work.Facts.Any(old=>old.OriginKey==f.OriginKey && old.Text!=f.Text));
+            _historyStatus=$"{now:HH:mm} 审阅 {draft.Rows.Length} 条，新增 {next.Work.Facts.Count-_memory.Work.Facts.Count} 条，修订 {revised} 条";
+            next.Work.LastReviewSummary=$"{now:MM-dd} "+_historyStatus;
             if(!_store.Save(next)){ShowStorageNotice(_store.Warning??"偏好保存失败");return;}
             _memory=next;
             if(TabCoreMemory.IsChecked==true)RenderCurrentTab(false);
@@ -83,7 +94,8 @@ public partial class MainWindow
         catch(Exception ex)
         {
             _historyCheck=DateTime.UtcNow.AddMinutes(30);
-            FooterStatusText.Text="历史整理暂缓 · "+DisclosureFilter.Clean(ex.Message);
+            _historyStatus=$"{now:HH:mm} 历史整理暂缓 · "+DisclosureFilter.Clean(ex.Message);
+            FooterStatusText.Text=_historyStatus;
         }
         finally { _dreamRunning=false; }
     }
@@ -104,7 +116,7 @@ public partial class MainWindow
             DateTime.UtcNow<_summaryCheck)return;
         _summaryCheck=DateTime.UtcNow.AddMinutes(1);
         if(!GeminiClient.HasApiKeyConfigured())return;
-        var draft=DreamEngine.PrepareSummaries(_memory.Work);
+        var draft=DreamEngine.PrepareSummaries(_memory.Work,DateTimeOffset.Now);
         if(draft==null)return;
         _dreamRunning=true;
         try
@@ -114,7 +126,9 @@ public partial class MainWindow
             var next=MemoryStore.Clone(_memory);
             if(DreamEngine.CacheSummaries(next.Work,draft,response)==0)
             {
-                _summaryCheck=DateTime.UtcNow.AddHours(1);
+                foreach(var row in draft.Rows)next.Work.DeferredReviews["summary:"+row.Key]=DateTimeOffset.Now.AddDays(7);
+                if(_store.Save(next))_memory=next;
+                _summaryCheck=DateTime.UtcNow.AddMinutes(2);
                 return;
             }
             if(!_store.Save(next)){ ShowStorageNotice(_store.Warning??"摘要保存失败"); return; }
@@ -146,14 +160,13 @@ public partial class MainWindow
             var batch=await GeminiClient.DreamAsync(draft.Prompt,!draft.IsBootstrap,_lifetime.Token,preferences:true);
             if(_isExiting || !_settings.EnableHistoryDream || !_settings.AutoEvolve)return;
             var next=MemoryStore.Clone(_memory);
+            if(!draft.Enabled.SequenceEqual(EnabledSources()))return;
             var added=DreamEngine.ApplyCrossAgentPreferences(next.Work,draft,batch,now);
             if(!_store.Save(next)){ShowStorageNotice(_store.Warning??"跨 Agent 偏好保存失败");return;}
             _memory=next;
             if(added>0)
             {
-                FooterStatusText.Text=draft.IsBootstrap
-                    ? $"已完成跨 Agent 个人记忆初始化（新增 {added} 条）"
-                    : $"增量归纳新增 {added} 条个人偏好";
+                FooterStatusText.Text=$"已自动整理 {added} 条个人偏好";
                 _statusUntil=DateTimeOffset.Now.AddSeconds(12);
                 if(TabCoreMemory.IsChecked==true)RenderCurrentTab(false);
             }

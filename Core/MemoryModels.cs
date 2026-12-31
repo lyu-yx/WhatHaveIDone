@@ -218,7 +218,7 @@ internal sealed class AppSettings
     public bool EnableHistoryDream {get;set;}
     public bool EnableChineseSummaries { get; set; }
     public bool EnableAutoDream { get; set; }
-    public int BackgroundEstimatedTokenBudget { get; set; }
+    public int BackgroundEstimatedTokenBudget { get; set; } = 200_000;
     public decimal MemoryMonthlyUsd {get;set;} = 8m;
     public int DailyCallLimit { get; set; } = 80;
 }

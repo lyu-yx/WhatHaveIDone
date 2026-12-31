@@ -212,7 +212,7 @@ internal static class McpServer
                 }),
             MakeToolDef(
                 "get_current_focus",
-                "获取个人偏好、匹配项目的规则和待办，recentWork 提供最近的会话交接和来源。省略项目时仅附项目目录。",
+                "获取个人偏好、匹配项目的规则和待办，recentWork 提供最近的会话交接和来源。项目知识在 projectKnowledge 中。范围不唯一时只返回个人偏好。",
                 new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
 
             MakeToolDef(
@@ -238,6 +238,8 @@ internal static class McpServer
                     ["properties"] = new JsonObject
                     {
                         ["agent"] = Prop("string", "可选来源过滤：Claude Code | Claude · Cage | Codex | Antigravity"),
+                        ["taskId"] = Prop("string","用目录返回的 taskId 展开该任务的完整来源，包括原生会话号、里程碑和证据 ID"),
+                        ["offset"] = Prop("integer","从第几条继续读取，首条为 0"),
                         ["limit"] = Prop("integer", "最大返回条数上限（1-100），默认 50；实际只返回有实质进展的重要任务")
                     }
                 }),
@@ -257,7 +259,7 @@ internal static class McpServer
 
             MakeToolDef(
                 "search_memory",
-                "在本机所有 Coding Agent（Claude Code、Cage、Codex、Antigravity）的历史会话中执行零成本多词打分检索，返回脱敏后的匹配片段、命中分与 sessionId。",
+                "在指定项目的历史会话中执行本地多词打分检索，返回脱敏后的匹配片段、命中分与 sessionId。",
                 new JsonObject
                 {
                     ["type"] = "object",
@@ -280,6 +282,7 @@ internal static class McpServer
                     ["properties"] = new JsonObject
                     {
                         ["sessionId"] = Prop("string", "来自 recentWork、list_task_catalog、search_memory 或 list_topics 的 sessionId"),
+                        ["evidenceId"] = Prop("string","可选，定位到指定证据附近，支持较早轮次"),
                         ["maxTurns"] = Prop("integer", "最多返回轮次数（1-30），默认 12")
                     },
                     ["required"] = new JsonArray("sessionId")
@@ -467,6 +470,7 @@ internal static class McpServer
         var store = new MemoryStore(dataDir);
         var m=store.ReloadLatest();
         if(m==null)return ("未找到可读的记忆快照",true);
+        if (!Scoped(args)) return ("列出话题需要 cwd、project 或 directionId", true);
         var scope=Resolve(m,args);
         var target=scope.Length==1 && ProjectGroups.CanIncludeTimeline(m.Work,scope[0],ScopePath(args))?scope[0]:null;
 
@@ -476,7 +480,7 @@ internal static class McpServer
 
         IEnumerable<TopicThread> pool = includeArchived ? m.Topics.Concat(m.ArchivedTopics) : m.Topics;
 
-        if(Scoped(args))pool=pool.Where(t=>t.TopicId==target?.LinkedTopicId);
+        pool = target?.LinkedTopicId == null ? [] : pool.Where(t => t.TopicId == target.LinkedTopicId);
         if (!string.IsNullOrWhiteSpace(category))
         {
             pool = pool.Where(t => string.Equals(t.Category, category, StringComparison.OrdinalIgnoreCase));
@@ -533,12 +537,50 @@ internal static class McpServer
         int limit = Math.Clamp(args["limit"]?.GetValue<int>() ?? 50, 1, 100);
         var path = ScopePath(args);
 
-        var items = WorkHandoff.ForProject(m.Work, project, path, limit: limit, agent: agentFilter);
+        var offset = Math.Max(0,args["offset"]?.GetValue<int>()??0);
+        string? taskId=args["taskId"]?.GetValue<string>();
+        var allowed=WorkHandoff.SessionIds(m.Work,project,path);
+        var scoped=m.Work.Core.Where(r=>allowed.Contains(r.Session) && r.Agent!="本人"
+            && (agentFilter.Length==0 || r.Agent.Contains(agentFilter,StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (!string.IsNullOrWhiteSpace(taskId))
+        {
+            var rows=scoped.Where(r=>WorkHandoff.TaskKey(project,r.Session)==taskId && r.Sources.Length>0
+                && !r.Sources.Any(m.Work.Forgotten.Contains))
+                .OrderByDescending(r=>r.ReplyAt??r.When).ThenBy(r=>r.Id,StringComparer.Ordinal).ToArray();
+            if(rows.Length==0)return ("当前项目内没有可用的任务证据",true);
+            var sources=rows.Skip(offset).Take(limit).Select(r=>{
+                var ev=Milestone.Detect(r);
+                var report=WorkHandoff.From(m.Work,r);
+                return new {
+                    agent=r.Agent,sessionId=r.Session,rawSessionId=r.RawSessionId,
+                    unavailable=r.RawSessionId==null?"尚无原生会话标识":null,
+                    at=r.When,replyAt=r.ReplyAt,evidenceIds=r.Sources,
+                    milestone=ev?.Kind,origin=ev?.Role,state=ev?.State??report?.State??r.State,
+                    basis=ev?.Basis,request=DisclosureFilter.Clean(r.Request),
+                    result=DisclosureFilter.Clean(r.Outcome)
+                };
+            }).ToArray();
+            var linked=taskId=="topic:"+project.LinkedTopicId && ProjectGroups.CanIncludeTimeline(m.Work,project,path)
+                ? m.Topics.FirstOrDefault(t=>t.TopicId==project.LinkedTopicId) : null;
+            var nextGoals=linked?.NextGoals.Select(DisclosureFilter.Clean).ToArray()??[];
+            var summary=DisclosureFilter.Clean(linked?.ContextSummary??"");
+            var version=EvidenceIndex.Hash(JsonSerializer.Serialize(new{rows,summary,nextGoals}));
+            var issue=Milestone.Outstanding(rows);
+            return (JsonSerializer.Serialize(new {match="matched",taskId,version,total=rows.Length,offset,
+                nextOffset=offset+sources.Length<rows.Length?(int?)(offset+sources.Length):null,
+                summary,nextGoals,pendingVerification=issue?.Basis,sources},CompactJson),false);
+        }
+        var all=WorkHandoff.Latest(m.Work,scoped).ToArray();
+        var items = all.Skip(offset).Take(limit);
 
         var catalog = items.Select(x => new
         {
             agent = x.Agent,
             sessionId = x.SessionId,
+            rawSessionId=x.RawSessionId,
+            taskId=WorkHandoff.TaskKey(project,x.SessionId),
+            evidenceIds=x.EvidenceIds,
+            milestone=x.EventKind, at=x.At,
             when = x.At.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
             state = x.State,
             title = x.Title,
@@ -555,6 +597,8 @@ internal static class McpServer
             topicTitle = topic == null ? null : SafeText(topic.Title),
             nextGoals = topic == null ? Array.Empty<string>() : topic.NextGoals.Select(DisclosureFilter.Clean).Take(8).ToArray(),
             maxLimit = limit,
+            total=all.Length,offset,
+            nextOffset=offset+catalog.Length<all.Length?(int?)(offset+catalog.Length):null,
             count = catalog.Length,
             tasks = catalog
         };
@@ -580,17 +624,17 @@ internal static class McpServer
         Func<IReadOnlyList<SessionRecord>>? provider)
     {
         // Explicit history requests remain distinct from automatic project handoff.
-        HashSet<string>? allowed=null;
-        if(Scoped(args))
-        {
-            var doc=new MemoryStore(dataDir).ReloadLatest();
-            if(doc==null)return [];
-            var matches=Resolve(doc,args);
-            if(matches.Length!=1)return [];
-            allowed=WorkHandoff.SessionIds(doc.Work, matches[0], ScopePath(args));
-        }
-        var rows=provider?.Invoke()??SessionReader.Scan().Sessions;
-        return allowed==null?rows:rows.Where(s=>allowed.Contains(s.Id)).ToArray();
+        if (!Scoped(args)) return [];
+        var doc = new MemoryStore(dataDir).ReloadLatest();
+        if (doc == null) return [];
+        var matches = Resolve(doc,args);
+        if (matches.Length != 1) return [];
+        var allowed = WorkHandoff.SessionIds(doc.Work, matches[0], ScopePath(args));
+        if (allowed.Count == 0) return [];
+        var rows = provider?.Invoke() ?? SessionReader.Scan().Sessions;
+        var hidden=doc.Work.Forgotten;
+        return rows.Where(s => allowed.Contains(s.Id)).Select(s=>hidden.Count==0 ? s : s with
+            { Messages=s.Messages.Where(m=>m.EvidenceId!=null && !hidden.Contains(m.EvidenceId)).ToArray() }).ToArray();
     }
 
     private static (string Text, bool IsError) ToolSearchMemory(
@@ -598,6 +642,7 @@ internal static class McpServer
         JsonObject args,
         Func<IReadOnlyList<SessionRecord>>? sessionProvider)
     {
+        if (!Scoped(args)) return ("检索会话需要 cwd、project 或 directionId", true);
         var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(query))
             return ("Missing required parameter: query", true);
@@ -672,7 +717,7 @@ internal static class McpServer
 
             scored.Add((score, when, new
             {
-                sessionId = s.Id,
+                sessionId = s.Id, rawSessionId=s.RawSessionId, evidenceId=bestMsg?.EvidenceId,
                 source = s.Source,
                 project = SafeText(s.ProjectName),
                 title = SafeText(s.Title),
@@ -697,6 +742,7 @@ internal static class McpServer
         string dataDir,JsonObject args,
         Func<IReadOnlyList<SessionRecord>>? sessionProvider)
     {
+        if (!Scoped(args)) return ("读取会话需要 cwd、project 或 directionId", true);
         var sessionId = args["sessionId"]?.GetValue<string>()?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(sessionId))
             return ("Missing required parameter: sessionId", true);
@@ -710,8 +756,39 @@ internal static class McpServer
         if (session is null)
             return ($"Session not found: {sessionId}", true);
 
-        var selected = session.Messages.TakeLast(maxTurns).Select(m => new
+        string? evidenceId=args["evidenceId"]?.GetValue<string>();
+        var messages=session.Messages.ToList();
+        int start=Math.Max(0,messages.Count-maxTurns);
+        if(!string.IsNullOrWhiteSpace(evidenceId))
         {
+            int index=messages.FindIndex(m=>m.EvidenceId==evidenceId);
+            if(index<0 && sessionProvider==null)
+            {
+                // The reader keeps a short tail. Resolve older references against the same verified source.
+                var doc=new MemoryStore(dataDir).ReloadLatest();
+                var transcript=EvidenceIndex.Snapshot([session.Source.Contains("Cage")?"Claude Code":session.Source])
+                    .FirstOrDefault(t=>t.Session==session.Id && t.File==session.FilePath);
+                if(doc!=null && transcript!=null && doc.Work.Core.Any(r=>r.Session==session.Id
+                    && r.Sources.Contains(evidenceId) && !r.Sources.Any(doc.Work.Forgotten.Contains)))
+                {
+                    var entries=transcript.Rows;
+                    int position=Array.FindIndex(entries,e=>e.Id==evidenceId);
+                    if(position>=0)
+                    {
+                        messages=entries.Skip(Math.Max(0,position-maxTurns)).Take(2*maxTurns+1)
+                            .Where(e=>!doc.Work.Forgotten.Contains(e.Id) && new Hit(transcript,e).Verified())
+                            .Select(e=>new SessionMessage(e.Role,e.Text,e.Time,e.Id)).ToList();
+                        index=messages.FindIndex(m=>m.EvidenceId==evidenceId);
+                        start=Math.Max(0,messages.Count-maxTurns);
+                    }
+                }
+            }
+            if(index<0)return ("指定证据不在可读的会话中",true);
+            start=Math.Min(start,Math.Max(0,index-(maxTurns-1)/2));
+        }
+        var selected = messages.Skip(start).Take(maxTurns).Select(m => new
+        {
+            evidenceId=m.EvidenceId,at=m.When,
             role = m.Role,
             when = m.When.LocalDateTime.ToString("MM-dd HH:mm"),
             text = DisclosureFilter.Clean(m.Text.Length > 900 ? m.Text[..899] + "…" : m.Text)
@@ -963,7 +1040,7 @@ internal static class McpServer
                 id = p.Id,
                 category = string.IsNullOrWhiteSpace(p.Category) ? "工作习惯" : p.Category,
                 title = SafeText(p.Title),
-                rule = AutoMemory.SharedRule(p),
+                rule = DisclosureFilter.Clean(AutoMemory.SharedRule(p)),
                 revision = MemoryFocus.Revision(p),
                 source = string.IsNullOrWhiteSpace(p.Source) ? "本人" : p.Source,
                 enabled = p.Enabled,
@@ -1008,7 +1085,8 @@ internal static class McpServer
             old is { Locked:true } or { Shared:false } || w.RetiredFacts.Any(f=>f.Fact.OriginKey==key))
             return ("已有受保护或同名的偏好，未覆盖",true);
         if(old?.Text==rule)return ("项目偏好未变化",false);
-        var fact=new SceneFact(key,EvidenceIndex.Hash(rule),target.Id,"项目偏好",title,rule,source,CopyRoot:copyRoot);
+        var fact=new SceneFact(key,EvidenceIndex.Hash(rule),target.Id,"项目偏好",title,rule,source,CopyRoot:copyRoot,
+            Versions:old==null?null:RuleEvolution.Append(old.Versions,old.Text,old.EvidenceIds??[],DateTimeOffset.Now));
         if(old!=null)w.Facts[w.Facts.IndexOf(old)]=fact;
         else w.Facts.Add(fact);
         target.Revision++;

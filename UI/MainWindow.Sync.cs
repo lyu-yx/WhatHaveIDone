@@ -34,6 +34,24 @@ public partial class MainWindow
         return list.ToArray();
     }
 
+    private bool _forceHistory;
+    private async Task RebuildHistoryAsync()
+    {
+        if(_store.ReadOnly || _isExiting)return;
+        FooterStatusText.Text="正在重扫本地历史会话…";
+        if(_scan is {IsCompleted:false})await _scan;
+        _indexedCore.Clear();
+        _forceHistory=true;
+        _codexStamp=null;
+        _nextNativeCheck=default;
+        await ScanAsync();
+        if(!_forceHistory && _memory.Work.HistoryReceipt is {} receipt)
+        {
+            FooterStatusText.Text=$"已回顾 {receipt.Summarized} 个会话 · {receipt.Conclusions} 条结论";
+            _statusUntil=DateTimeOffset.Now.AddSeconds(12);
+            RenderCurrentTab(false);
+        }
+    }
     private DateTime? _lastLocalScan;
     private Task<bool>? _scan;
     private readonly Dictionary<string,WeakReference<Transcript>> _indexedCore=new(StringComparer.OrdinalIgnoreCase);
@@ -57,14 +75,27 @@ public partial class MainWindow
         var enabled = EnabledSources();
         try
         {
-            var result = await Task.Run(() => SessionReader.Scan(enabled));
+            var deep=_forceHistory || _memory.Work.HistoryReceipt?.Version!=HistoryReview.Version;
+            var result = await Task.Run(() =>
+            {
+                var latest=SessionReader.Scan(enabled);
+                if(deep && _liveSources)SessionReader.Backfill(enabled,_lifetime.Token);
+                return latest;
+            });
             if (_isExiting) return false;
             var changedSources=EvidenceIndex.Snapshot(enabled)
                 .Where(t=>!_indexedCore.TryGetValue(t.File,out var old)||!old.TryGetTarget(out var value)||!ReferenceEquals(t,value)).ToArray();
             bool coreUpdated=false;
             if(changedSources.Length>0&&!_store.ReadOnly&&!_isModalDialogOpen)
             {
-                var extracted=await Task.Run(()=>changedSources.SelectMany(CoreMemory.Parse).ToList());
+                var extracted=await Task.Run(()=>
+                {
+                    var ids=result.Sessions.Where(s=>!string.IsNullOrWhiteSpace(s.RawSessionId))
+                        .GroupBy(s=>s.Id).Where(g=>g.Select(s=>s.RawSessionId).Distinct().Count()==1)
+                        .ToDictionary(g=>g.Key,g=>g.First().RawSessionId);
+                    return changedSources.SelectMany(CoreMemory.Parse)
+                        .Select(row=>row with { RawSessionId=ids.GetValueOrDefault(row.Session) }).ToList();
+                });
                 if(_isExiting)return false;
                 if(!_isModalDialogOpen)
                 {
@@ -93,6 +124,34 @@ public partial class MainWindow
             if (result.Changes.Count > 0)
                 _lastSessionChangeTime = DateTime.Now;
 
+            bool rebuild=_forceHistory || _memory.Work.HistoryReceipt?.Version!=HistoryReview.Version;
+            if(!_store.ReadOnly && !_isModalDialogOpen && (rebuild || changedSources.Length>0 || coreUpdated))
+            {
+                var before=_memory;
+                var snapshot=MemoryStore.Clone(before);
+                var additions=await Task.Run(()=>HistoryReview.Prepare(snapshot.Work,enabled,rebuild));
+                var recaps=rebuild && enabled.Contains("Codex") && _liveSources
+                    ? await Task.Run(()=>CodexHistory.Recaps(IOPath.Combine(Environment.GetFolderPath(
+                        Environment.SpecialFolder.UserProfile),".codex"),snapshot.Work)) : null;
+                if(_isExiting)return false;
+                if(before==_memory && !_store.HasExternalChange() && !_isModalDialogOpen && enabled.SequenceEqual(EnabledSources()))
+                {
+                    if(rebuild || additions.Count>0)
+                    {
+                        snapshot=MemoryStore.Clone(_memory);
+                        if(rebuild)snapshot.Work.LocalRecaps=recaps??new();
+                        HistoryReview.Apply(snapshot,additions,enabled,_sessions.Count,DateTimeOffset.Now);
+                        if(_store.Save(snapshot))
+                        {
+                            _memory=snapshot;
+                            coreUpdated=true;
+                            _forceHistory=false;
+                        }
+                        else ShowStorageNotice(_store.Warning??"历史回顾未保存");
+                    }
+                }
+                else _forceHistory=true;
+            }
             _pendingWork = MemoryEngine.AnalyzePendingWork(_sessions, _memory);
             UpdateAgentChips();
             UpdateFooterBadges();

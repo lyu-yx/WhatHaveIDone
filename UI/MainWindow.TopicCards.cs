@@ -713,6 +713,9 @@ public partial class MainWindow
 
         if (!isFolded)
         {
+            var reviewSessions=topic.SessionIds.Except(_memory.Topics.Concat(_memory.ArchivedTopics)
+                .Where(other=>other.TopicId!=topic.TopicId).SelectMany(other=>other.SessionIds));
+            AddReview(stack,"topic:"+topic.TopicId,reviewSessions,true);
             var doneItems = topic.DoneItems.Take(5).ToList();
             if (doneItems.Count > 0)
             {

@@ -38,7 +38,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, MindMapEngine.Camera> _cameras = new();
     private readonly DispatcherTimer _scanTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly DispatcherTimer _evolveTimer = new() { Interval = TimeSpan.FromSeconds(6) };
-    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromMilliseconds(850) };
+    private readonly DispatcherTimer _themeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly DispatcherTimer _dockHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _slideAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(12) };
     private readonly DispatcherTimer _fsDebounceTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
@@ -132,7 +132,28 @@ public partial class MainWindow : Window
         EvidenceIndex.ScopeExclusions(_memory.Work.Forgotten);
         LoadSettings();
         _mindMaps = MindMapEngine.Load(DataDir);
+        // Some launch paths create the HWND before SourceInitialized is attached.
+        // Memory cards may already exist on the very first render.
+        if(Application.Current.TryFindResource("MemoryMutedBrush")==null)
+            ThemeManager.Apply(Application.Current.Resources,_settings.ThemeMode!="Light",_settings.GlassOpacity);
         InitializeComponent();
+        MainScroll.PreviewMouseMove += (_,e) =>
+        {
+            if (_drag != null) TrackRule(e.GetPosition(DragLayer));
+        };
+        MainScroll.PreviewMouseLeftButtonUp += (_,e) =>
+        {
+            if (_drag == null) return;
+            e.Handled = true;
+            TrackRule(e.GetPosition(DragLayer));
+            EndRuleDrag(true);
+        };
+        MainScroll.LostMouseCapture += (_,e) => { if (e.OriginalSource == MainScroll) EndRuleDrag(false); };
+        PreviewKeyDown += (_,e) =>
+        {
+            if (_drag != null && e.Key == Key.Escape) { e.Handled = true; EndRuleDrag(false); }
+        };
+        Deactivated += (_,_) => EndRuleDrag(false);
         ExpandedMainGrid.SizeChanged += (_, e) =>
             SettingsDrawer.MaxHeight = Math.Max(120, e.NewSize.Height - 230);
         StartExchange();
@@ -271,6 +292,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        ApplyAdaptiveTheme(force:true);
         _isLoaded = true;
         UpdatePinButtonVisual();
         UpdateDockVisuals();
@@ -445,7 +467,8 @@ public partial class MainWindow : Window
 
     private void ApplyAdaptiveTheme(bool force)
     {
-        double lum = _settings.ThemeMode == "Auto" ? WindowBackdropHelper.SampleAmbientLuminance(this) : -1;
+        bool auto = _settings.ThemeMode == "Auto";
+        var (lum, source) = auto ? WindowBackdropHelper.SampleAmbientLuminance(this) : (-1d, "手动");
         bool useDark = _settings.ThemeMode switch
         {
             "Dark" => true,
@@ -453,6 +476,10 @@ public partial class MainWindow : Window
             _ => DecideAutoDark(lum)
         };
         bool ultraDark = useDark && lum >= 0 && lum < 0.08;
+        string tone = useDark ? "深色" : "浅色";
+        ThemeStatus.Text = auto ? $"自动 · {tone} · {source}" : $"手动 · {tone}";
+        ThemeStatus.ToolTip = auto ? $"采样亮度 {lum:P0}，中间亮度保持上次配色" : null;
+        ThemeCycleButton.ToolTip = auto ? $"自动 · {tone} · {source} {lum:P0}，点击切换配色" : $"手动 · {tone}，点击切换配色";
 
         if (!force && useDark == ThemeManager.IsDark && ultraDark == ThemeManager.IsUltraDark)
         {
@@ -473,7 +500,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool DecideAutoDark(double lum)
+    internal static bool DecideAutoDark(double lum)
     {
         if (lum < 0) return ThemeManager.IsDark;
         if (lum < 0.43) return true;
@@ -529,6 +556,8 @@ public partial class MainWindow : Window
         }
         _needsRenderOnExpand = false;
         bool memoryPage=TabCoreMemory.IsChecked==true;
+        if (_drag != null) return;
+        UndoRuleButton.Visibility = memoryPage && _undoRule != null ? Visibility.Visible : Visibility.Collapsed;
         AgentStrip.Visibility=SyncButton.Visibility=memoryPage ? Visibility.Collapsed : Visibility.Visible;
         MemoryStamp.Visibility=memoryPage ? Visibility.Visible : Visibility.Collapsed;
         ContentHost.Children.Clear();
@@ -570,7 +599,7 @@ public partial class MainWindow : Window
     {
         var provider = GeminiClient.ActiveProviderSummary();
         ApiStatusText.Text = GeminiClient.HasApiKeyConfigured()
-            ? $"{provider}\n{MemoryBudget.Label()} · 今日同步 {_memory.AutoSyncsToday + _memory.ManualSyncsToday} 次"
+            ? $"{provider}\n{RequestBudget.UsageLabel(DateTimeOffset.Now)}\n{MemoryBudget.Label()} · 今日同步 {_memory.AutoSyncsToday + _memory.ManualSyncsToday} 次"
             : "本地交接与导图已可用。可选配置 Gemini 或 OpenAI 兼容接口整理主线。";
     }
 
